@@ -18,6 +18,8 @@ public class RaceResultDto
     public TimeSpan? Time { get; set; }
     public int? Age { get; set; }
     public string? AgeCategory { get; set; }
+    /// <summary>See <see cref="Models.RaceResult.IsAgeInferred"/>.</summary>
+    public bool IsAgeInferred { get; set; }
     public Gender Gender { get; set; }
     public ResultStatus Status { get; set; }
     public string? Notes { get; set; }

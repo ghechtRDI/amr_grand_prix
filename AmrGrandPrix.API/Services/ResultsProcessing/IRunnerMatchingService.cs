@@ -68,6 +68,12 @@ public class RunnerMatch
     public int? AgeMin { get; set; }
     public int? AgeMax { get; set; }
     public bool HasVerifiedDateOfBirth { get; set; }
+
+    /// <summary>
+    /// The runner's age category on the race date, when it's certain (see
+    /// <see cref="Common.AgeCalculator.InferResultAge"/>). A saved row that lists no age or
+    /// category takes <see cref="Age"/> and this from the matched runner.
+    /// </summary>
     public string? AgeCategory { get; set; }
     public Gender? Gender { get; set; }
     public double Confidence { get; set; }

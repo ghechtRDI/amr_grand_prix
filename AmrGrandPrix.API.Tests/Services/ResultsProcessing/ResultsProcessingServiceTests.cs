@@ -144,11 +144,10 @@ public class ResultsProcessingServiceTests
     }
 
     [Fact]
-    public void ValidateRow_MissingAge_ReturnsWarning()
+    public void ValidateRow_MissingAgeAndCategory_IsNotAnIssue()
     {
-        var row = new ResultRow { Name = "John Doe", Age = null, Place = 1, Time = TimeSpan.FromHours(1.5), Gender = Gender.Male };
-        _service.ValidateRow(row)
-            .Should().Contain(i => i.Field == "Age" && i.Severity == ValidationSeverity.Warning);
+        var row = new ResultRow { Name = "John Doe", Age = null, AgeCategory = null, Place = 1, Time = TimeSpan.FromHours(1.5), Gender = Gender.Male };
+        _service.ValidateRow(row).Should().BeEmpty();
     }
 
     [Theory]

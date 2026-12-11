@@ -364,6 +364,14 @@ public class ResultsController : ControllerBase
 
                 Guid runnerId;
 
+                // The age recorded on the result: what the file listed, or failing that (below)
+                // the matched runner's age on the race date. A result with neither stays ageless
+                // and is left out of the age divisions.
+                var resultAge = resultRow.Age;
+                var resultAgeCategory = resultRow.AgeCategory
+                    ?? (resultRow.Age.HasValue ? GrandPrixConstants.GetAgeCategory(resultRow.Age.Value) : null);
+                var ageInferred = false;
+
                 if (resultRow.MatchedRunnerId.HasValue)
                 {
                     runnerId = resultRow.MatchedRunnerId.Value;
@@ -400,6 +408,14 @@ public class ResultsController : ControllerBase
 
                         if (runnerChanged)
                             matchedRunner.UpdatedAt = DateTime.UtcNow;
+
+                        // No age or category listed: use the runner's verified or estimated age.
+                        // Done after the range update so an inferred age never feeds back into it.
+                        if (resultAge == null && resultAgeCategory == null)
+                        {
+                            (resultAge, resultAgeCategory) = AgeCalculator.InferResultAge(matchedRunner, race.Date);
+                            ageInferred = resultAgeCategory != null;
+                        }
                     }
                 }
                 else
@@ -427,9 +443,9 @@ public class ResultsController : ControllerBase
                     Bib          = resultRow.Bib,
                     Place        = resultRow.Place,
                     Time         = _resultsProcessingService.ParseTime(resultRow.TimeString),
-                    Age          = resultRow.Age,
-                    AgeCategory  = resultRow.AgeCategory
-                        ?? (resultRow.Age.HasValue ? GrandPrixConstants.GetAgeCategory(resultRow.Age.Value) : null),
+                    Age          = resultAge,
+                    AgeCategory  = resultAgeCategory,
+                    IsAgeInferred = ageInferred,
                     Gender       = resultRow.Gender.Value,
                     Status       = resultRow.Status,
                     Notes        = resultRow.Notes,
@@ -547,6 +563,7 @@ public class ResultsController : ControllerBase
                 Time             = r.Time,
                 Age              = r.Age,
                 AgeCategory      = r.AgeCategory,
+                IsAgeInferred    = r.IsAgeInferred,
                 Gender           = r.Gender,
                 Status           = r.Status,
                 Notes            = r.Notes,
@@ -581,9 +598,13 @@ public class ResultsController : ControllerBase
             result.Bib = request.Bib;
             result.Place = request.Place;
             result.Time = _resultsProcessingService.ParseTime(request.TimeString);
-            result.Age = request.Age;
-            result.AgeCategory = request.AgeCategory
+            var newAgeCategory = request.AgeCategory
                 ?? (request.Age.HasValue ? GrandPrixConstants.GetAgeCategory(request.Age.Value) : null);
+            // An admin changing the age has supplied it themselves; resaving it unchanged keeps the flag
+            if (request.Age != result.Age || newAgeCategory != result.AgeCategory)
+                result.IsAgeInferred = false;
+            result.Age = request.Age;
+            result.AgeCategory = newAgeCategory;
             result.Gender = request.Gender;
             result.Status = request.Status;
             result.Notes = request.Notes;
@@ -620,6 +641,7 @@ public class ResultsController : ControllerBase
                 Time             = result.Time,
                 Age              = result.Age,
                 AgeCategory      = result.AgeCategory,
+                IsAgeInferred    = result.IsAgeInferred,
                 Gender           = result.Gender,
                 Status           = result.Status,
                 Notes            = result.Notes,

@@ -137,6 +137,40 @@ public class GrandPrixSeasonFinalizationTests : IDisposable
     }
 
     [Fact]
+    public async Task GetSeason_ListsGrandPrixRacesWithIncompleteAges()
+    {
+        RaceResult Result(Guid raceId, string? category, bool inferred = false,
+                          ResultStatus status = ResultStatus.Finished) => new()
+        {
+            ResultId = Guid.NewGuid(), RaceId = raceId, RunnerId = Guid.NewGuid(), Gender = Gender.Female,
+            Time = status == ResultStatus.Finished ? TimeSpan.FromMinutes(70) : null,
+            AgeCategory = category, IsAgeInferred = inferred, Status = status, UploadBatchId = Guid.NewGuid()
+        };
+
+        _context.RaceResults.AddRange(
+            Result(_gpRace.RaceId, "40-49", inferred: true),
+            Result(_gpRace.RaceId, "50-59", inferred: true),
+            Result(_gpRace.RaceId, null),
+            Result(_gpRace.RaceId, null, status: ResultStatus.DNF),   // not a finisher - ignored
+            Result(_nonGpRace.RaceId, null));                         // not a GP race - ignored
+        await _context.SaveChangesAsync();
+
+        var season = (GrandPrixSeasonDto)((OkObjectResult)(await _standings.GetSeason(Year)).Result!).Value!;
+
+        var race = season.RacesWithIncompleteAges.Should().ContainSingle().Subject;
+        race.RaceId.Should().Be(_gpRace.RaceId);
+        race.InferredAgeCount.Should().Be(2);
+        race.MissingAgeCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetSeason_AllAgesListed_NoIncompleteRaces()
+    {
+        var season = (GrandPrixSeasonDto)((OkObjectResult)(await _standings.GetSeason(Year)).Result!).Value!;
+        season.RacesWithIncompleteAges.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Recalculate_WhenFinalized_ReturnsConflictAndKeepsStandings()
     {
         await FinalizeAsync();
