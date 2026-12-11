@@ -6,7 +6,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { usePageMeta } from '@/hooks/usePageMeta';
-import { AlertCircle, ArrowDown, ArrowUp, ChevronsUpDown, Trophy } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, ChevronsUpDown, Info, Trophy } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import * as tokenService from '../services/tokenService';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
@@ -366,6 +366,13 @@ export default function RaceResults() {
       return a.computedAgeGroupPlace - b.computedAgeGroupPlace;
     });
 
+  // Finishers whose age group is a guess or unknown: the results file listed no age, so it was
+  // taken from the runner's (possibly estimated) age on file, or there was none to take.
+  const finishers = results.filter((r) => !hasNoResult(r));
+  const inferredAgeCount = finishers.filter((r) => r.isAgeInferred).length;
+  const missingAgeCount = finishers.filter((r) => !r.ageCategory).length;
+  const ageGroupsIncomplete = inferredAgeCount > 0 || missingAgeCount > 0;
+
   const finishersCount = results.filter((r) => {
     const s = typeof r.status === 'number' ? r.status : STATUS_OPTIONS.indexOf(r.status);
     return s === 0;
@@ -672,6 +679,30 @@ export default function RaceResults() {
               </div>
               <span className="text-sm text-muted-foreground">{ageGroupResults.length} shown</span>
             </div>
+
+            {ageGroupsIncomplete && (
+              <Alert className="mb-4">
+                <Info />
+                <AlertDescription>
+                  <p>
+                    <strong className="text-foreground">Age group results may be incomplete.</strong>{' '}
+                    {inferredAgeCount > 0 && (
+                      <>
+                        The official results didn&rsquo;t list an age for {inferredAgeCount}{' '}
+                        {inferredAgeCount === 1 ? 'finisher' : 'finishers'}, so their age group is based on
+                        the age we have on file, which may be estimated.{' '}
+                      </>
+                    )}
+                    {missingAgeCount > 0 && (
+                      <>
+                        {missingAgeCount} {missingAgeCount === 1 ? 'finisher has' : 'finishers have'} no
+                        known age and {missingAgeCount === 1 ? "isn't" : "aren't"} included in any age group.
+                      </>
+                    )}
+                  </p>
+                </AlertDescription>
+              </Alert>
+            )}
 
             {ageGroupResults.length === 0 ? (
               <div className="rounded-xl border border-border bg-card px-6 py-16 text-center text-sm text-muted-foreground">

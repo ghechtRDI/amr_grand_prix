@@ -68,6 +68,24 @@ public class GrandPrixSeasonDto
 
     /// <summary>GP races this year with no results yet — worth a second look before finalizing.</summary>
     public List<string> GrandPrixRacesWithoutResults { get; set; } = new();
+
+    /// <summary>
+    /// GP races this year with finishers whose age group is a guess or unknown, in date order —
+    /// the age-division standings may be incomplete. Empty when every finisher's age was listed.
+    /// </summary>
+    public List<RaceAgeCoverageDto> RacesWithIncompleteAges { get; set; } = new();
+}
+
+/// <summary>
+/// Finishers in one race whose age wasn't listed in the results file: taken from the runner's age
+/// on file (<see cref="Models.RaceResult.IsAgeInferred"/>), or unknown and so left out of the age groups.
+/// </summary>
+public class RaceAgeCoverageDto
+{
+    public Guid RaceId { get; set; }
+    public string RaceName { get; set; } = string.Empty;
+    public int InferredAgeCount { get; set; }
+    public int MissingAgeCount { get; set; }
 }
 
 /// <summary>

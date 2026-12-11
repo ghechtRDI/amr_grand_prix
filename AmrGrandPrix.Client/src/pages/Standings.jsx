@@ -8,7 +8,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { usePageMeta } from '@/hooks/usePageMeta';
 import { trackEvent } from '@/lib/analytics';
-import { AlertCircle, Check } from 'lucide-react';
+import { AlertCircle, Check, Info } from 'lucide-react';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -28,6 +28,7 @@ import { GenderToggle, RankBadge } from '@/components/standings/shared';
 import { STICKY_HEAD, genderLabel } from '@/components/standings/constants';
 import PointsBreakdown from '@/components/standings/PointsBreakdown';
 import GamutFinishers from '@/components/standings/GamutFinishers';
+import { getSeason } from '@/services/standingsService';
 
 const DIVISION_OPEN = 'open';
 const DIVISION_AGE = 'age';
@@ -44,6 +45,41 @@ const MAIN_TABS = [
 
 // Tabs that fetch their own data rather than a standings list
 const isStandingsTab = (tab) => tab === DIVISION_OPEN || tab === DIVISION_AGE;
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// Shown on the age-group views when some of the year's GP races had finishers whose age wasn't
+// listed in the official results: their age group came from the age on file (maybe estimated),
+// or is unknown and they scored no age-group points. Each race links to its results page.
+function IncompleteAgesNotice({ races }) {
+  return (
+    <Alert className="mb-4">
+      <Info />
+      <AlertDescription>
+        <p>
+          <strong className="text-foreground">Age group standings may be incomplete.</strong> Some
+          Grand Prix races this year didn&rsquo;t list an age for every finisher. Their age group is
+          based on the age we have on file, which may be estimated; finishers with no known age
+          didn&rsquo;t score age group points.
+        </p>
+        <ul className="mt-1 list-disc pl-5">
+          {races.map((r) => (
+            <li key={r.raceId}>
+              <Link to={`/races/${r.raceId}/results`} className="text-foreground underline-offset-4 hover:underline">
+                {r.raceName}
+              </Link>
+              {': '}
+              {[
+                r.inferredAgeCount > 0 && `${plural(r.inferredAgeCount, 'age', 'ages')} from records on file`,
+                r.missingAgeCount > 0 && `${plural(r.missingAgeCount, 'finisher', 'finishers')} with no known age`,
+              ].filter(Boolean).join(', ')}
+            </li>
+          ))}
+        </ul>
+      </AlertDescription>
+    </Alert>
+  );
+}
 
 function StandingsTable({ standings, showAgeCategory }) {
   if (!standings || standings.length === 0) {
@@ -123,6 +159,8 @@ export default function Standings() {
   const [loading, setLoading] = useState(true); // until the first standings load (or year list) lands
   const [error, setError] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  // GP races this year whose finishers' ages weren't all listed (see IncompleteAgesNotice)
+  const [incompleteAgeRaces, setIncompleteAgeRaces] = useState([]);
 
   usePageMeta({
     title: selectedYear ? `${selectedYear} Grand Prix Standings` : 'Grand Prix Standings',
@@ -184,6 +222,18 @@ export default function Standings() {
   useEffect(() => {
     loadStandings();
   }, [loadStandings]);
+
+  useEffect(() => {
+    if (!selectedYear) return;
+    let cancelled = false;
+    getSeason(selectedYear)
+      .then((season) => { if (!cancelled) setIncompleteAgeRaces(season.racesWithIncompleteAges ?? []); })
+      .catch(() => { if (!cancelled) setIncompleteAgeRaces([]); }); // the notice is optional
+    return () => { cancelled = true; };
+  }, [selectedYear]);
+
+  const showIncompleteAges =
+    (mainTab === DIVISION_AGE || mainTab === VIEW_BREAKDOWN) && incompleteAgeRaces.length > 0;
 
   const trackChange = (change, value) => trackEvent('standings_view_change', { change, value: String(value) });
 
@@ -286,6 +336,8 @@ export default function Standings() {
             </div>
           </TabsContent>
         </Tabs>
+
+        {showIncompleteAges && <IncompleteAgesNotice races={incompleteAgeRaces} />}
 
         <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
           <div>

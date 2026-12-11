@@ -59,6 +59,7 @@ erDiagram
         interval Time "nullable"
         integer Age "nullable"
         varchar(50) AgeCategory "nullable"
+        boolean IsAgeInferred
         integer Gender "enum Gender"
         integer Status "enum ResultStatus"
         varchar(500) Notes "nullable"

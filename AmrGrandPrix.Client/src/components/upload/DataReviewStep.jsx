@@ -187,6 +187,21 @@ function ageDisagrees(match, uploadedAge) {
   return (min != null && uploadedAge < min) || (max != null && uploadedAge > max);
 }
 
+// What a row listing neither an age nor a category will be saved with (mirrors SaveResults +
+// AgeCalculator.InferResultAge): the matched runner's age (verified or estimated) or certain age
+// category, otherwise nothing - the result then doesn't count toward the age divisions.
+// Null when the row lists an age or category of its own.
+function missingAgeNote(row, match) {
+  if (uploadedAgeOf(row) != null || row.ageCategory) return null;
+  if (match?.age != null) {
+    return `No age listed — will use the runner's age, ${match.age}${match.hasVerifiedDateOfBirth ? '' : ' (est.)'}`;
+  }
+  if (match?.ageCategory) return `No age listed — will use the runner's age category, ${match.ageCategory}`;
+  return match
+    ? "No age listed or on file — won't count toward age groups"
+    : "No age listed — won't count toward age groups";
+}
+
 const normalizeName = (name) => name.trim().split(/\s+/).join(' ').toLowerCase();
 
 // True when saving will add the row's name to the matched runner's alternate names: it isn't
@@ -198,10 +213,10 @@ function willAddAlternateName(row, match) {
   return !match.knownNames.some(known => normalizeName(known) === name);
 }
 
-// Required fields mirror handleSubmit's check (and the backend's ValidateRow()).
+// Required fields mirror handleSubmit's check (and the backend's ValidateRow()). Age is optional:
+// see missingAgeNote.
 function isMissingRequired(row) {
   if (!row.name) return true;
-  if (!row.age && !row.ageCategory) return true;
   return row.status === 'Finished' && (!row.place || !row.time);
 }
 
@@ -453,6 +468,15 @@ function RunnerMatchCell({ row, table }) {
   // The runner has no age on file at all: the backend records the uploaded age on save.
   const willSetMissingAge = !!selectedMatch && uploadedAge != null && !hasAgeOnFile(selectedMatch);
   const addsAlternateName = !existingResult && willAddAlternateName(row.original, selectedMatch);
+  const noAgeNote = !existingResult && missingAgeNote(row.original, selectedMatch);
+  const noAgeHint = noAgeNote && (
+    <span
+      className="text-xs text-muted-foreground"
+      title="Results without an age are saved without one and left out of the age divisions, unless the matched runner's age is known"
+    >
+      {noAgeNote}
+    </span>
+  );
 
   const statusPill = statusInfo && (
     <span
@@ -469,6 +493,7 @@ function RunnerMatchCell({ row, table }) {
       <div className="flex flex-col gap-1.5">
         {statusPill}
         <span className="text-sm text-muted-foreground">Will be created as a new runner</span>
+        {noAgeHint}
       </div>
     );
   }
@@ -519,6 +544,7 @@ function RunnerMatchCell({ row, table }) {
           No age on file &mdash; will be set to {uploadedAge}
         </span>
       )}
+      {noAgeHint}
       {addsAlternateName && (
         <span
           className="text-xs text-muted-foreground"
@@ -905,9 +931,11 @@ function DataReviewHelpDialog({ open, onOpenChange }) {
               Use the trash icon to remove a row that shouldn&rsquo;t be saved.
             </p>
             <p>
-              Every row needs a <strong>Name</strong> and an <strong>Age</strong> or
-              <strong> Age Category</strong>. Finished rows also need a <strong>Place</strong> and
-              <strong> Time</strong>. Rows without a <strong>Gender</strong> are skipped when saving.
+              Every row needs a <strong>Name</strong>. Finished rows also need a
+              <strong> Place</strong> and <strong>Time</strong>. Rows without a
+              <strong> Gender</strong> are skipped when saving. <strong>Age</strong> is optional: a row
+              without an age or age category takes the matched runner&rsquo;s age if they have one on
+              file, and otherwise doesn&rsquo;t count toward the age groups.
             </p>
           </HelpSection>
 
@@ -1330,7 +1358,7 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
 
     if (invalidRows.length > 0) {
       alert(
-        `${invalidRows.length} row(s) are missing required fields (Name, Age or Age Category, and — for Finished results — Place and Time). Please fix these issues before continuing.`
+        `${invalidRows.length} row(s) are missing required fields (Name, and — for Finished results — Place and Time). Please fix these issues before continuing.`
       );
       return;
     }

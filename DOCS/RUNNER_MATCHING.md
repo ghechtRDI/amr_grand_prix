@@ -117,6 +117,10 @@ confidence = name × 0.70 + (age match or neutral ? 0.15 : 0) + (gender match ? 
   - **No age on file — will be set to Y** when the runner's range is unknown.
   - **Will save “Name” as an alternate name** when the row's name isn't one of the runner's
     `knownNames` (case- and whitespace-insensitive).
+  - **No age listed — will use the runner's age, Y** (or **age category, C**) when the row has
+    neither an age nor a category, from the candidate's `age` / `ageCategory`. Otherwise "won't
+    count toward age groups". Age is not a required field and a missing one isn't a validation
+    issue.
 
 ## What saving changes (`SaveResults`)
 
@@ -129,8 +133,22 @@ For each row (after duplicate-runner and missing-gender skips):
     is never changed.
   - Name: if the row's name isn't already one of the runner's name candidates, add it to
     `AlternateNames` (cleaned by `RunnerNames.Normalize`).
+  - Result age, when the row lists neither an age nor a category
+    (`AgeCalculator.InferResultAge`, as of the race date): the runner's age from a verified DOB or
+    a narrow estimated range (the midpoint), with its category; failing that, just the category
+    when every age the runner's range allows falls in one category (e.g. known only as "40-49");
+    otherwise nothing. This happens after the range update, so an inferred age never narrows the
+    runner's own estimate. The match's `ageCategory` in Data Review comes from the same helper.
+    Such results are flagged `RaceResult.IsAgeInferred` (cleared if an admin later edits the
+    age), and the race results page's Age Group tab shows an "Age group results may be
+    incomplete" notice when any finisher has an inferred age or no age at all. The Grand Prix
+    standings' Age Divisions and Points Breakdown tabs show a year-level version listing the
+    affected GP races (`GET api/standings/{year}/season` → `racesWithIncompleteAges`). Inferred ages are
+    not revisited if the runner later gets a verified DOB.
 - **New runner**: `FirstName` = first word, `LastName` = the rest, gender from the row,
   estimated range = the row's window (exact age or category; unknown if neither).
+- A result saved with no age and no category scores Open-division points as usual but is left out
+  of the age divisions (`GrandPrixCalculationService` skips results without a category).
 
 Editing a single result later (race results page) doesn't change the runner's range.
 

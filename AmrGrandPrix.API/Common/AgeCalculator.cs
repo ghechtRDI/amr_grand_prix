@@ -59,4 +59,28 @@ public static class AgeCalculator
     /// </summary>
     public static bool IsAgeEstimated(Runner runner) =>
         !runner.DateOfBirth.HasValue && runner.EstimatedBirthRange.IsNarrow;
+
+    /// <summary>
+    /// The age and age category to record on a result that listed neither, taken from the runner's
+    /// record as of <paramref name="asOf"/>: the age from a verified date of birth or a narrow
+    /// estimated range (<see cref="GetRunnerAge"/>), with its category. When only a wide
+    /// (category-only) range is known, just the category, and only if every age the runner could
+    /// be falls in the same one. Both null when the runner's age is unknown or spans categories.
+    /// </summary>
+    public static (int? Age, string? AgeCategory) InferResultAge(Runner runner, DateOnly asOf)
+    {
+        if (GetRunnerAge(runner, asOf) is { } age)
+            return (age, GrandPrixConstants.GetAgeCategory(age));
+
+        var (min, max) = GetRunnerAgeRange(runner, asOf);
+        if (min is not { } youngest)
+            return (null, null);
+
+        var category = GrandPrixConstants.GetAgeCategory(youngest);
+        var oldest = GrandPrixConstants.AgeCategories.MaxBy(c => c.MinAge)!;
+        var sameCategory = max is { } eldest
+            ? GrandPrixConstants.GetAgeCategory(eldest) == category
+            : category == oldest.Name; // open-ended range: only certain in the open-ended category
+        return sameCategory && category != "Unknown" ? (null, category) : (null, null);
+    }
 }

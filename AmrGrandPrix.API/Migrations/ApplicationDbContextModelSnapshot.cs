@@ -316,6 +316,9 @@ namespace AmrGrandPrix.API.Migrations
                     b.Property<int>("Gender")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("IsAgeInferred")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("IsNewRecord")
                         .HasColumnType("boolean");
 

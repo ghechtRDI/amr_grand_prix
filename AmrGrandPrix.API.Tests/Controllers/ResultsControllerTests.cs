@@ -329,6 +329,105 @@ public class ResultsControllerTests : IDisposable
             new BirthDateRange(DateOnly.Parse(expectedEarliest), DateOnly.Parse(expectedLatest)));
     }
 
+    // A row listing no age or category, saved on 2020-06-01, takes the matched runner's age.
+    [Theory]
+    // verified DOB - exact age
+    [InlineData("1975-03-01", null, null, 45, "40-49")]
+    // narrow estimate (one reported age of 45) - its age
+    [InlineData(null, "1974-06-02", "1975-06-01", 45, "40-49")]
+    // category-only estimate inside one category - just the category
+    [InlineData(null, "1970-06-02", "1980-06-01", null, "40-49")]
+    // wide estimate spanning two categories (40-54) - nothing
+    [InlineData(null, "1965-06-02", "1980-06-01", null, null)]
+    // only the oldest they could be is known (17 or younger, no lower bound) - nothing
+    [InlineData(null, "2002-06-02", null, null, null)]
+    // open-ended oldest category ("90+": at least 90) - that category
+    [InlineData(null, null, "1930-06-01", null, "90+")]
+    // age unknown - nothing
+    [InlineData(null, null, null, null, null)]
+    public async Task SaveResults_RowWithoutAge_UsesMatchedRunnersAge(
+        string? dateOfBirth, string? earliest, string? latest, int? expectedAge, string? expectedCategory)
+    {
+        var runner = new Runner
+        {
+            RunnerId = Guid.NewGuid(), FirstName = "Existing", LastName = "Runner", Gender = Gender.Male,
+            DateOfBirth = dateOfBirth is null ? null : DateOnly.Parse(dateOfBirth),
+            EstimatedDobEarliest = earliest is null ? null : DateOnly.Parse(earliest),
+            EstimatedDobLatest = latest is null ? null : DateOnly.Parse(latest)
+        };
+        var rangeBefore = runner.EstimatedBirthRange;
+        var race = new Race
+        {
+            RaceId = Guid.NewGuid(), RaceVariant = TestData.Variant("Race"),
+            Date = new DateOnly(2020, 6, 1), Year = 2020
+        };
+        var batch = new UploadBatch
+        {
+            UploadBatchId = Guid.NewGuid(), RaceId = race.RaceId,
+            FileName = "test.csv", FileType = FileType.CSV, Status = UploadStatus.Pending
+        };
+        _context.Runners.Add(runner);
+        _context.Races.Add(race);
+        _context.UploadBatches.Add(batch);
+        await _context.SaveChangesAsync();
+
+        await _controller.SaveResults(new SaveResultsRequest
+        {
+            UploadBatchId = batch.UploadBatchId,
+            RaceId = race.RaceId,
+            Results = new List<ResultRow>
+            {
+                new() { Name = "Existing Runner", Gender = Gender.Male, Place = 1, TimeString = "20:00",
+                        Status = ResultStatus.Finished, MatchedRunnerId = runner.RunnerId }
+            }
+        });
+
+        var result = await _context.RaceResults.SingleAsync();
+        result.Age.Should().Be(expectedAge);
+        result.AgeCategory.Should().Be(expectedCategory);
+        result.IsAgeInferred.Should().Be(expectedCategory != null);
+        // The inferred age is never fed back into the runner's estimate
+        (await _context.Runners.SingleAsync()).EstimatedBirthRange.Should().Be(rangeBefore);
+    }
+
+    [Fact]
+    public async Task SaveResults_RowWithoutAge_NewRunner_SavedWithoutAgeAndNoAgeDivisionPoints()
+    {
+        var race = new Race
+        {
+            RaceId = Guid.NewGuid(), RaceVariant = TestData.Variant("GP Race"), IsGrandPrixRace = true,
+            Date = new DateOnly(2020, 6, 1), Year = 2020
+        };
+        var batch = new UploadBatch
+        {
+            UploadBatchId = Guid.NewGuid(), RaceId = race.RaceId,
+            FileName = "test.csv", FileType = FileType.CSV, Status = UploadStatus.Pending
+        };
+        _context.Races.Add(race);
+        _context.UploadBatches.Add(batch);
+        await _context.SaveChangesAsync();
+
+        var response = await _controller.SaveResults(new SaveResultsRequest
+        {
+            UploadBatchId = batch.UploadBatchId,
+            RaceId = race.RaceId,
+            Results = new List<ResultRow>
+            {
+                new() { Name = "New Runner", Gender = Gender.Female, Place = 1, TimeString = "20:00",
+                        Status = ResultStatus.Finished }
+            }
+        });
+
+        response.Result.Should().BeOfType<OkObjectResult>();
+        var result = await _context.RaceResults.SingleAsync();
+        result.Age.Should().BeNull();
+        result.AgeCategory.Should().BeNull();
+        result.IsAgeInferred.Should().BeFalse();
+        (await _context.Runners.SingleAsync()).EstimatedBirthRange.IsUnknown.Should().BeTrue();
+        var points = await _context.GrandPrixPoints.ToListAsync();
+        points.Should().ContainSingle().Which.AgeCategory.Should().BeNull(); // Open points only
+    }
+
     [Theory]
     [InlineData("Bob  Smith", new[] { "Bob Smith" })]          // new spelling - saved, whitespace cleaned
     [InlineData("ROBERT SMITH", new string[0])]                 // legal name, different case - nothing added
@@ -701,6 +800,39 @@ public class ResultsControllerTests : IDisposable
 
         var points = await _context.GrandPrixPoints.Where(p => p.RaceId == race.RaceId).ToListAsync();
         points.Should().NotBeEmpty("editing a result on a Grand Prix race should recalculate GP points");
+    }
+
+    [Theory]
+    [InlineData(45, true)]   // age resaved unchanged (e.g. only the time was fixed) - still inferred
+    [InlineData(46, false)]  // admin entered a different age - no longer inferred
+    [InlineData(null, false)] // admin cleared it
+    public async Task UpdateRaceResult_ClearsInferredAgeFlagOnlyWhenAgeChanges(int? newAge, bool expectedInferred)
+    {
+        var race = new Race
+        {
+            RaceId = Guid.NewGuid(), RaceVariant = TestData.Variant("Race"),
+            Date = new DateOnly(2026, 6, 1), Year = 2026
+        };
+        var runner = new Runner { RunnerId = Guid.NewGuid(), FirstName = "Alice", LastName = "Runner", Gender = Gender.Female };
+        var raceResult = new RaceResult
+        {
+            ResultId = Guid.NewGuid(), RaceId = race.RaceId, RunnerId = runner.RunnerId,
+            Place = 1, Time = TimeSpan.FromMinutes(30), Age = 45, AgeCategory = "40-49", IsAgeInferred = true,
+            Gender = Gender.Female, Status = ResultStatus.Finished, UploadBatchId = Guid.NewGuid(), UploadedBy = "system"
+        };
+        _context.Races.Add(race);
+        _context.Runners.Add(runner);
+        _context.RaceResults.Add(raceResult);
+        await _context.SaveChangesAsync();
+
+        var response = await _controller.UpdateRaceResult(raceResult.ResultId, new UpdateRaceResultRequest
+        {
+            Place = 1, TimeString = "29:00", Age = newAge, Gender = Gender.Female, Status = ResultStatus.Finished
+        });
+
+        var dto = response.Result.Should().BeOfType<OkObjectResult>().Subject.Value.Should().BeOfType<RaceResultDto>().Subject;
+        dto.IsAgeInferred.Should().Be(expectedInferred);
+        (await _context.RaceResults.SingleAsync()).IsAgeInferred.Should().Be(expectedInferred);
     }
 
     private async Task<(Race Race, UploadBatch Batch)> SeedGrandPrixRaceWithPendingBatchAsync()

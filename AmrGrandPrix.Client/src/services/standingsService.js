@@ -6,7 +6,10 @@
 
 import { authHeaders, request } from './api';
 
-/** { year, isFinalized, finalizedAt, grandPrixRaceCount, grandPrixRacesWithoutResults } */
+/**
+ * { year, isFinalized, finalizedAt, grandPrixRaceCount, grandPrixRacesWithoutResults,
+ *   racesWithIncompleteAges: [{ raceId, raceName, inferredAgeCount, missingAgeCount }] }
+ */
 export const getSeason = (year) => request(`/api/standings/${year}/season`);
 
 export const finalizeSeason = (year) =>

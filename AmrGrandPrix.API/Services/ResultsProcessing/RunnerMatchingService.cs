@@ -98,7 +98,7 @@ public class RunnerMatchingService : IRunnerMatchingService
                 AgeMin = runnerAgeMin,
                 AgeMax = runnerAgeMax,
                 HasVerifiedDateOfBirth = runner.DateOfBirth.HasValue,
-                AgeCategory = runnerAge.HasValue ? GrandPrixConstants.GetAgeCategory(runnerAge.Value) : null,
+                AgeCategory = AgeCalculator.InferResultAge(runner, effectiveAsOfDate).AgeCategory,
                 Gender = runner.Gender,
                 Confidence = confidence,
                 NameMatch = similarity >= 0.90,

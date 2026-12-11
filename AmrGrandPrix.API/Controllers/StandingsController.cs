@@ -511,8 +511,14 @@ public class StandingsController : ControllerBase
             .OrderBy(r => r.Date)
             .Select(r => new
             {
+                r.RaceId,
                 Name = RaceProjections.DisplayName(r.RaceVariant.RaceSeries.Name, r.RaceVariant.Name, r.RaceVariant.RaceSeries.Variants.Count),
-                HasResults = r.Results.Any()
+                HasResults = r.Results.Any(),
+                // Finishers only (a finished status with a real time), as the age divisions score
+                InferredAgeCount = r.Results.Count(x => x.Status == ResultStatus.Finished
+                    && x.Time != null && x.Time != TimeSpan.Zero && x.IsAgeInferred),
+                MissingAgeCount = r.Results.Count(x => x.Status == ResultStatus.Finished
+                    && x.Time != null && x.Time != TimeSpan.Zero && x.AgeCategory == null)
             })
             .ToListAsync();
 
@@ -522,7 +528,17 @@ public class StandingsController : ControllerBase
             IsFinalized = season?.IsFinalized ?? false,
             FinalizedAt = season?.IsFinalized == true ? season.FinalizedAt : null,
             GrandPrixRaceCount = races.Count,
-            GrandPrixRacesWithoutResults = races.Where(r => !r.HasResults).Select(r => r.Name).ToList()
+            GrandPrixRacesWithoutResults = races.Where(r => !r.HasResults).Select(r => r.Name).ToList(),
+            RacesWithIncompleteAges = races
+                .Where(r => r.InferredAgeCount > 0 || r.MissingAgeCount > 0)
+                .Select(r => new RaceAgeCoverageDto
+                {
+                    RaceId = r.RaceId,
+                    RaceName = r.Name,
+                    InferredAgeCount = r.InferredAgeCount,
+                    MissingAgeCount = r.MissingAgeCount
+                })
+                .ToList()
         };
     }
 

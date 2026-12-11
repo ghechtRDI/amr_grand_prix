@@ -51,6 +51,13 @@ public class RaceResult
     [MaxLength(50)]
     public string? AgeCategory { get; set; }
 
+    /// <summary>
+    /// True when the results file listed no age or category and <see cref="Age"/>/<see cref="AgeCategory"/>
+    /// were taken from the matched runner's verified or estimated age at upload. Cleared when an
+    /// admin edits the result's age. The race results page shows a notice when a race has any.
+    /// </summary>
+    public bool IsAgeInferred { get; set; }
+
     [Required]
     public Gender Gender { get; set; }
 

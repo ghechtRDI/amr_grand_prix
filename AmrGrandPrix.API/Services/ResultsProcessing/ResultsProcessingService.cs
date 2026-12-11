@@ -188,9 +188,9 @@ public class ResultsProcessingService : IResultsProcessingService
         if (string.IsNullOrWhiteSpace(row.Name))
             issues.Add(new() { Field = "Name", Severity = ValidationSeverity.Error, Message = "Name is required" });
 
-        if (!row.Age.HasValue && string.IsNullOrEmpty(row.AgeCategory))
-            issues.Add(new() { Field = "Age", Severity = ValidationSeverity.Warning, Message = "Age is missing" });
-        else if (row.Age is < 5 or > 100)
+        // A missing age isn't an issue: many results don't list one. On save the result takes the
+        // matched runner's age if known, otherwise it's left out of the age divisions.
+        if (row.Age is < 5 or > 100)
             issues.Add(new() { Field = "Age", Severity = ValidationSeverity.Warning,
                                Message = $"Age {row.Age} is outside typical range (5-100)" });
 
