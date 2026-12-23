@@ -26,6 +26,7 @@ const ResetPassword = lazy(() => import('./components/auth/ResetPassword'));
 const Landing = lazy(() => import('./pages/Landing'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 const Profile = lazy(() => import('./pages/Profile'));
+const Ask = lazy(() => import('./pages/Ask'));
 const Standings = lazy(() => import('./pages/Standings'));
 const RaceResults = lazy(() => import('./pages/RaceResults'));
 const ResultsBrowser = lazy(() => import('./pages/ResultsBrowser'));
@@ -91,6 +92,18 @@ function App() {
                   <ProtectedRoute>
                     <PageMeta title="Your Profile" noindex>
                       <Profile />
+                    </PageMeta>
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Natural-language search - requires login (each question costs LLM tokens) */}
+              <Route
+                path="/ask"
+                element={
+                  <ProtectedRoute>
+                    <PageMeta title="Ask About Results" noindex>
+                      <Ask />
                     </PageMeta>
                   </ProtectedRoute>
                 }

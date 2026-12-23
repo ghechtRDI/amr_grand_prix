@@ -18,7 +18,7 @@ Full-stack app for managing Alaska Mountain Runners Grand Prix race results, sta
 docker-compose up -d mailhog          # Terminal 1 - email testing
 
 cd AmrGrandPrix.API                   # Terminal 2 - API (Postgres must be running)
-dotnet ef database update             # first time only
+dotnet ef database update --context ApplicationDbContext   # first time only
 dotnet run                            # http://localhost:8080
 
 cd AmrGrandPrix.Client                # Terminal 3 - Client
@@ -47,9 +47,11 @@ dotnet test --filter "FullyQualifiedName~GrandPrixCalculationServiceTests.Method
 ### Database migrations
 ```bash
 cd AmrGrandPrix.API
-dotnet ef migrations add <MigrationName>
-dotnet ef database update
+dotnet ef migrations add <MigrationName> --context ApplicationDbContext
+dotnet ef database update --context ApplicationDbContext
 ```
+`--context` is required because there is a second, read-only context (`SearchDbContext`), which never gets migrations of its own. Postgres won't drop or retype a column used by the `search.*` views: such a migration must drop and recreate the view.
+
 After a model change, regenerate the ERD (`DOCS/ERD.md`, a Mermaid diagram built from the EF model by `AmrGrandPrix.API.Tests/Infrastructure/ErdGenerator.cs`); `ErdTests` fails in CI when it's stale:
 ```bash
 UPDATE_ERD=1 dotnet test --filter "FullyQualifiedName~ErdTests"
@@ -95,6 +97,8 @@ UPDATE_ERD=1 dotnet test --filter "FullyQualifiedName~ErdTests"
 
 **Controllers**: `AuthController`, `RacesController` (`GET years` — years with at least one result, feeds the Results Management and Results browser year pickers), `RaceSeriesController` (series + variant CRUD, series/variant merge, per-variant statistics), `ResultsController`, `RunnersController`, `StandingsController` (incl. `GET {year}/breakdown/{gender}` — per-race points for Overall + every age group, one column per series; `GET {year}/gamut` — Run the Gamut finishers with the events each completed), `UserManagementController`, `StatsController` (`GET summary` — anonymous, 5-min `IMemoryCache`d site totals for the landing page: races/years/athletes with results), `SeoController` (`/robots.txt`, `/sitemap.xml` — built by `Services/Seo/SitemapBuilder.cs`, cached 1 h, URLs from `Site:PublicUrl`). `GET api/standings/{year}/open/{gender}?top=N` limits to the first N ranks (landing-page leader snapshot)
 
+**Ask / natural-language search** (`Services/Ask/`, `POST api/ask`, signed-in users; spike): `AskService` runs a short tool loop (Anthropic C# SDK, Claude Haiku 5.5) in which the model only picks filters for one tool, `search_results`; `ResultSearchService` validates them and queries `SearchDbContext`, and the client shows those rows directly, with the filters used, under the model's sentence or two. `SearchDbContext` maps only the `search.race_results`/`search.courses` views (created in the `SearchViews` migration), which must hold public fields only (`ResultSearchServiceTests` asserts the list). Bad or misleading searches (e.g. ranking times across courses) throw `ResultSearchException`, whose message goes back to the model. Config `Ask:Model`/`Effort`/`MaxModelCalls`/`QuestionsPerDay` (per user, in memory)/`ApiKey` (defaults to `Llm:Anthropic:ApiKey`). Each question is logged with its outcome and token counts, without the user. No standings, cross-runner counts, or follow-up questions yet
+
 **Runner merge** (`Services/Runners/RunnerMergeService.cs`, Admin/Manager endpoints on `RunnersController`): `GET potential-duplicates` lists runner pairs with a 75%+ match (name similarity ≥75% across legal/preferred/alternate names, weighted 70%, plus gender 15% and birth year within 2 years 15% — unknown birth year doesn't count against a pair), skipping pairs with results in the same race and pairs an admin marked "not a match" (`RunnerNotDuplicate`, one row per pair stored smaller-ID-first; `GET|POST|DELETE not-duplicates` lists/dismisses/restores them; a merge carries the source's rulings over to the target). `GET {id}/merge-preview/{sourceId}` describes a merge without changing anything; `POST {id}/merge` moves the source's results, GP points, claims, and account link to the target, adds both full names to the target's `AlternateNames`, fills fields the target lacks (DOB, email, etc.) from the source, deletes the source, and rebuilds standings for affected years. Blocked (400) if both runners have a result in the same race or both are linked to user accounts; 409 if a finalized GP year would change. `GET manage` is the admin runner list (searches alternate names too) and `GET {id}/manage` one admin record; `PUT {id}` also takes `PreferredName`/`AlternateNames`. `GET directory` (anonymous) feeds the public Athletes page: name, gender, current age (+ estimated flag), result count, best Open-division GP season total — never DOB, birth year, email, or alternate names (`AthleteDirectoryTests` asserts this; `RunnerDto` carries no DOB either because it's in the public standings leaderboards)
 
 **Auth**: JWT bearer tokens, ASP.NET Identity, email confirmation via MailHog in dev. `ResultsController` requires `Admin`/`Manager` role; standings/results reads are `[AllowAnonymous]`.
@@ -111,6 +115,7 @@ UPDATE_ERD=1 dotnet test --filter "FullyQualifiedName~ErdTests"
 - **Page metadata** (`hooks/usePageMeta.js`): every page sets its title (`"<page> | Alaska Mountain Runners"`), description, canonical, and `noindex` — data-driven pages call the hook, static/auth/admin routes are wrapped in `components/layout/PageMeta.jsx` in `App.jsx`
 - **Athletes** (`pages/Athletes.jsx`, `/athletes`, public): sortable/searchable/paged `DataTable` of every runner, default sort top GP score desc. Admins/Managers get a pencil per row, and an "Edit Racer" button on `RunnerProfile`, both via `hooks/useEditRacer.jsx` (fetches `GET api/runners/{id}/manage`, opens the shared `EditRunnerDialog`)
 - **Results upload wizard** (`pages/admin/ResultsUpload.jsx`): 4 steps — Race Selection → File Upload → Data Review → Confirmation, each in `components/upload/`. LLM handles extraction automatically; no column-mapping step.
+- **Ask** (`pages/Ask.jsx`, `/ask`, signed-in): question box, AI answer, and result tables from `POST api/ask`; keep the `/privacy` section in step
 - **Auth** (`contexts/AuthContext.jsx`, `services/authService.js`, `hooks/useAuth.js`, `useRequireAuth.js`, `useRequireRole.js`): JWT stored in context, auto-refresh.
 - Vite proxies `/api` to the backend in development.
 

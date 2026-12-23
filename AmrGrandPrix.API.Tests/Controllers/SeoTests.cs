@@ -231,6 +231,7 @@ public class SpaFallbackHttpTests : IClassFixture<CustomWebApplicationFactory>, 
     [Theory]
     [InlineData("/login")]
     [InlineData("/profile")]
+    [InlineData("/ask")]
     [InlineData("/admin/results/upload")]
     [InlineData("/reset-password")]
     public async Task PrivatePages_AreNoIndex(string path) =>

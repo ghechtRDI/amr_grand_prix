@@ -34,7 +34,7 @@ RUN dotnet publish -c Release -o /app/publish --no-restore
 
 # Standalone migrations runner; the deploy workflow runs it as a one-off container
 # (docker compose run --rm --entrypoint ./efbundle app) since the runtime image has no SDK
-RUN dotnet ef migrations bundle --configuration Release --output /app/publish/efbundle
+RUN dotnet ef migrations bundle --context ApplicationDbContext --configuration Release --output /app/publish/efbundle
 
 # Stage 3: Runtime
 FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS runtime

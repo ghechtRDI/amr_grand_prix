@@ -45,7 +45,7 @@ dotnet user-secrets set "Llm:Anthropic:ApiKey" "sk-ant-..."
 docker-compose up -d mailhog
 
 # 4. Apply database migrations (first time only)
-dotnet ef database update
+dotnet ef database update --context ApplicationDbContext
 
 # 5. Start the API (Terminal 1)
 dotnet run                  # http://localhost:8080

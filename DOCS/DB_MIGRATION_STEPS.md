@@ -4,7 +4,7 @@ Yes. Both ends are Postgres, so a standard `pg_dump` / `pg_restore` moves everyt
 
 1. **Bring the local schema up to date** so it matches the migrations in the deployed image:
    ```bash
-   cd AmrGrandPrix.API && dotnet ef database update
+   cd AmrGrandPrix.API && dotnet ef database update --context ApplicationDbContext
    ```
 2. **Dump the local database** in custom format, without ownership or permissions. Your local role names won't exist on the server, so those would fail to restore:
    ```bash
