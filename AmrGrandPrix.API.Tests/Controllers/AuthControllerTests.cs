@@ -204,6 +204,78 @@ public class AuthControllerTests : IClassFixture<CustomWebApplicationFactory>, I
             .And.NotBe(loginData.RefreshToken);
     }
 
+    [Fact]
+    public async Task Login_StoresOnlyAHashOfTheRefreshToken()
+    {
+        var email = await CreateConfirmedUserAsync("hash", "Test@1234");
+        var refreshToken = (await LoginAsync(email, "Test@1234")).RefreshToken;
+
+        using var scope = _factory.Services.CreateScope();
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email);
+        user!.RefreshToken.Should().NotBeNullOrEmpty().And.NotBe(refreshToken);
+        // Presenting the stored value must not work either
+        (await RefreshAsync(user.RefreshToken!)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task ChangePassword_EndsTheSession()
+    {
+        var email = await CreateConfirmedUserAsync("change", "Old@12345");
+        var login = await LoginAsync(email, "Old@12345");
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/change-password")
+        {
+            Content = JsonContent.Create(new { currentPassword = "Old@12345", newPassword = "New@12345", confirmPassword = "New@12345" })
+        };
+        request.Headers.Authorization = new("Bearer", login.AccessToken);
+        (await _client.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await RefreshAsync(login.RefreshToken)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task ResetPassword_EndsTheSession()
+    {
+        var email = await CreateConfirmedUserAsync("resetsession", "Old@12345");
+        var login = await LoginAsync(email, "Old@12345");
+        string token;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            token = await userManager.GeneratePasswordResetTokenAsync((await userManager.FindByEmailAsync(email))!);
+        }
+
+        (await _client.PostAsJsonAsync("/api/auth/reset-password", new ResetPasswordRequest
+        {
+            Email = email, Token = token, NewPassword = "New@12345", ConfirmPassword = "New@12345"
+        })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await RefreshAsync(login.RefreshToken)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Theory]
+    [InlineData(100 * 365 * 24 * 60, HttpStatusCode.Unauthorized)] // locked by an admin
+    [InlineData(15, HttpStatusCode.OK)] // failed logins: anyone can cause this, so it must not end sessions
+    public async Task RefreshToken_WhileLockedOut_OnlyFailsForAnAdminLock(int minutes, HttpStatusCode expected)
+    {
+        var email = await CreateConfirmedUserAsync("locked", "Test@1234");
+        var login = await LoginAsync(email, "Test@1234");
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            await userManager.SetLockoutEndDateAsync((await userManager.FindByEmailAsync(email))!, DateTimeOffset.UtcNow.AddMinutes(minutes));
+        }
+
+        (await RefreshAsync(login.RefreshToken)).StatusCode.Should().Be(expected);
+    }
+
+    private async Task<LoginResponse> LoginAsync(string email, string password) =>
+        (await (await _client.PostAsJsonAsync("/api/auth/login", new LoginRequest { Email = email, Password = password }))
+            .Content.ReadFromJsonAsync<LoginResponse>())!;
+
+    private Task<HttpResponseMessage> RefreshAsync(string refreshToken) =>
+        _client.PostAsJsonAsync("/api/auth/refresh-token", new RefreshTokenRequest { RefreshToken = refreshToken });
+
     private async Task<string> CreateConfirmedUserAsync(string prefix, string password)
     {
         var email = $"{prefix}{Guid.NewGuid()}@example.com";

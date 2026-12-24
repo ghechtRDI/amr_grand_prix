@@ -98,7 +98,7 @@ export default function ReportIssue() {
           <CardTitle className="text-2xl">Report an Issue</CardTitle>
           <CardDescription>
             Use this form to report an inaccurate result, or to ask for help claiming a result
-            that isn't a close enough match to claim automatically.
+            that isn't a close enough match to claim from your profile.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">

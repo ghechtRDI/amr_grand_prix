@@ -9,7 +9,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import { AlertCircle, CheckCircle2, Clock } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
-import * as tokenService from '../services/tokenService';
+import * as claimService from '../services/claimService';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -31,11 +31,6 @@ const GENDER_OPTIONS = [
   { value: 'Female', label: 'Female' },
   { value: 'Nonbinary', label: 'Nonbinary' },
 ];
-
-const authHeaders = () => ({
-  'Content-Type': 'application/json',
-  Authorization: `Bearer ${tokenService.getAccessToken()}`,
-});
 
 function ProfileForm() {
   const { user, updateProfile } = useAuth();
@@ -84,7 +79,7 @@ function ProfileForm() {
       <CardHeader>
         <CardTitle>Your Profile</CardTitle>
         <CardDescription>
-          Setting a verified date of birth, gender, and any alternate names helps us match you to
+          Setting your date of birth, gender, and any alternate names helps us match you to
           your past race results.
         </CardDescription>
       </CardHeader>
@@ -180,37 +175,33 @@ function ConfidenceBadge({ confidence }) {
 
 function ClaimSuggestions() {
   const { refreshUser } = useAuth();
-  const [matches, setMatches] = useState(null);
+  const [matches, setMatches] = useState([]);
+  const [pending, setPending] = useState(null);
   const [loading, setLoading] = useState(true);
   const [claimingId, setClaimingId] = useState(null);
-  const [claimResults, setClaimResults] = useState({}); // runnerId -> 'approved' | 'pending' | 'error'
+  const [error, setError] = useState(null);
 
   useEffect(() => {
-    fetch('/api/runner-claims/suggested-matches', { headers: authHeaders() })
-      .then((r) => (r.ok ? r.json() : []))
-      .then(setMatches)
-      .catch(() => setMatches([]))
+    // Picks up a claim approved since signing in; the page then shows the linked runner instead
+    refreshUser();
+    Promise.all([claimService.getPendingClaim(), claimService.getSuggestedMatches()])
+      .then(([claim, found]) => {
+        setPending(claim);
+        setMatches(found);
+      })
+      .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, []);
+  }, [refreshUser]);
 
   const handleClaim = async (runnerId) => {
     setClaimingId(runnerId);
+    setError(null);
     try {
-      const res = await fetch('/api/runner-claims', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ runnerId }),
-      });
-
-      const outcome = res.status === 200 ? 'approved' : res.status === 201 ? 'pending' : 'error';
-      setClaimResults((prev) => ({ ...prev, [runnerId]: outcome }));
-      trackEvent('result_claim', { outcome });
-
-      if (res.status === 200) {
-        await refreshUser();
-      }
-    } catch {
-      setClaimResults((prev) => ({ ...prev, [runnerId]: 'error' }));
+      setPending(await claimService.submitClaim(runnerId));
+      trackEvent('result_claim', { outcome: 'pending' });
+    } catch (err) {
+      setError(err.message);
+      trackEvent('result_claim', { outcome: 'error' });
     } finally {
       setClaimingId(null);
     }
@@ -220,7 +211,34 @@ function ClaimSuggestions() {
     return <Skeleton className="h-24 w-full" />;
   }
 
-  if (!matches || matches.length === 0) {
+  if (pending) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Clock className="size-4" aria-hidden="true" /> Claim Submitted
+          </CardTitle>
+          <CardDescription>
+            Your claim on {pending.runnerName}&rsquo;s results is waiting for an admin to review it.
+            Once it&rsquo;s approved, your results will appear here.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
+
+  const errorAlert = error && (
+    <Alert variant="destructive">
+      <AlertCircle />
+      <AlertDescription>{error}</AlertDescription>
+    </Alert>
+  );
+
+  if (errorAlert && matches.length === 0) {
+    return errorAlert;
+  }
+
+  if (matches.length === 0) {
     return (
       <Card>
         <CardHeader>
@@ -243,54 +261,30 @@ function ClaimSuggestions() {
       <CardHeader>
         <CardTitle>Is This You?</CardTitle>
         <CardDescription>
-          We found runners in our results that closely match your profile. Matches of 90% or
-          higher can be claimed instantly; 80&ndash;89% will be reviewed by an admin.
+          We found runners in our results that closely match your profile. Claim the one
+          that&rsquo;s you, and an admin will review it.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {matches.map((m) => {
-          const outcome = claimResults[m.runnerId];
-          return (
-            <div
-              key={m.runnerId}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
-            >
-              <div>
-                <p className="font-medium text-foreground">{m.fullName}</p>
-                <div className="mt-1 flex items-center gap-2">
-                  <ConfidenceBadge confidence={m.confidence} />
-                  {m.ageCategory && <span className="text-xs text-muted-foreground">{m.ageCategory}</span>}
-                </div>
+        {errorAlert}
+        {matches.map((m) => (
+          <div
+            key={m.runnerId}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
+          >
+            <div>
+              <p className="font-medium text-foreground">{m.fullName}</p>
+              <div className="mt-1 flex items-center gap-2">
+                <ConfidenceBadge confidence={m.confidence} />
+                {m.ageCategory && <span className="text-xs text-muted-foreground">{m.ageCategory}</span>}
               </div>
-
-              {outcome === 'approved' && (
-                <span className="flex items-center gap-1 text-sm font-medium text-success">
-                  <CheckCircle2 className="size-4" /> Claimed
-                </span>
-              )}
-              {outcome === 'pending' && (
-                <span className="flex items-center gap-1 text-sm font-medium text-muted-foreground">
-                  <Clock className="size-4" /> Submitted for review
-                </span>
-              )}
-              {outcome === 'error' && <span className="text-sm text-destructive">Something went wrong</span>}
-              {!outcome && (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={claimingId === m.runnerId}
-                  onClick={() => handleClaim(m.runnerId)}
-                >
-                  {claimingId === m.runnerId
-                    ? 'Submitting…'
-                    : m.confidence >= 0.9
-                      ? 'Claim'
-                      : 'Request Review'}
-                </Button>
-              )}
             </div>
-          );
-        })}
+
+            <Button type="button" size="sm" disabled={claimingId !== null} onClick={() => handleClaim(m.runnerId)}>
+              {claimingId === m.runnerId ? 'Submitting…' : 'Claim'}
+            </Button>
+          </div>
+        ))}
       </CardContent>
     </Card>
   );

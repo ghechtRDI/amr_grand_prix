@@ -3,12 +3,15 @@
  * Two views: likely duplicate runner records (75%+ identity match) with merge and "not a match"
  * actions (dismissed pairs are hidden but can be restored), and a
  * searchable list of every runner for editing date of birth / alternate names or merging by hand
- * (e.g. a maiden name that's too different to be flagged automatically).
+ * (e.g. a maiden name that's too different to be flagged automatically). Admins also get a third
+ * view: users' claims on runner records, waiting for review.
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, EyeOff, Merge, Pencil, RefreshCw, Undo2, UserX, Users, X } from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
+import * as claimService from '../../services/claimService';
 import * as runnerService from '../../services/runnerService';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -18,6 +21,7 @@ import { SearchInput } from '@/components/ui/search-input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import ClaimsPanel from '@/components/runner-management/ClaimsPanel';
 import EditRunnerDialog from '@/components/runner-management/EditRunnerDialog';
 import MergeRunnersDialog from '@/components/runner-management/MergeRunnersDialog';
 import { AlternateNameChips, RunnerSummary } from '@/components/runner-management/shared';
@@ -26,6 +30,7 @@ import { cn } from '@/lib/utils';
 
 const TAB_DUPLICATES = 'duplicates';
 const TAB_ALL = 'all';
+const TAB_CLAIMS = 'claims';
 
 function SignalBadge({ ok, label }) {
   if (ok === null || ok === undefined) return <Badge variant="outline">{label} unknown</Badge>;
@@ -296,7 +301,12 @@ function AllRunnersPanel({ refreshKey, onEdit, onMerge }) {
 }
 
 export default function RunnerManagement() {
+  const { hasRole } = useAuth();
+  const isAdmin = hasRole('Admin');
   const [tab, setTab] = useState(TAB_DUPLICATES);
+  const [claims, setClaims] = useState([]);
+  const [claimsLoading, setClaimsLoading] = useState(true);
+  const [claimsError, setClaimsError] = useState(null);
   const [duplicates, setDuplicates] = useState([]);
   const [dismissed, setDismissed] = useState([]);
   const [busyKey, setBusyKey] = useState(null);
@@ -329,8 +339,25 @@ export default function RunnerManagement() {
     loadDuplicates();
   }, [loadDuplicates]);
 
+  const loadClaims = useCallback(async () => {
+    if (!isAdmin) return;
+    setClaimsError(null);
+    try {
+      setClaims(await claimService.getClaimsToReview());
+    } catch (err) {
+      setClaimsError(err.message);
+    } finally {
+      setClaimsLoading(false);
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    loadClaims();
+  }, [loadClaims]);
+
   const refreshAll = () => {
     loadDuplicates();
+    loadClaims();
     setRefreshKey((k) => k + 1);
   };
 
@@ -432,6 +459,12 @@ export default function RunnerManagement() {
             <TabsTrigger value={TAB_ALL} className="rounded-none px-1 py-2 text-base data-active:font-semibold">
               All Racers
             </TabsTrigger>
+            {isAdmin && (
+              <TabsTrigger value={TAB_CLAIMS} className="rounded-none px-1 py-2 text-base data-active:font-semibold">
+                Claims
+                {claims.length > 0 && <Badge variant="secondary" className="ml-1">{claims.length}</Badge>}
+              </TabsTrigger>
+            )}
           </TabsList>
 
           <TabsContent value={TAB_DUPLICATES}>
@@ -449,6 +482,23 @@ export default function RunnerManagement() {
           <TabsContent value={TAB_ALL}>
             <AllRunnersPanel refreshKey={refreshKey} onEdit={setEditing} onMerge={setMergeRunners} />
           </TabsContent>
+          {isAdmin && (
+            <TabsContent value={TAB_CLAIMS}>
+              <ClaimsPanel
+                claims={claims}
+                loading={claimsLoading}
+                error={claimsError}
+                onDecided={(text) => {
+                  setMessage({ type: 'success', text });
+                  refreshAll();
+                }}
+                onError={(text) => {
+                  setMessage({ type: 'error', text });
+                  loadClaims();
+                }}
+              />
+            </TabsContent>
+          )}
         </Tabs>
       </div>
 

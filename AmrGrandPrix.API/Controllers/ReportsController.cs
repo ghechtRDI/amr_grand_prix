@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.ComponentModel.DataAnnotations;
+using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -81,17 +82,22 @@ public class ReportsController : ControllerBase
         _context.ResultReports.Add(report);
         await _context.SaveChangesAsync();
 
+        // The email is HTML, and anyone can submit this form
+        static string Encode(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);
+
         var body = $"""
-            A new result report was submitted on the Grand Prix site.
-
-            Runner name: {report.RunnerNameReported}
-            Date of birth: {report.DateOfBirthReported?.ToString(CultureInfo.InvariantCulture) ?? "(not provided)"}
-            Race: {report.RaceName ?? "(not specified)"}
-            Race date: {report.RaceDate?.ToString(CultureInfo.InvariantCulture) ?? "(not specified)"}
-            Reporter email: {report.ReporterEmail}
-
-            Description:
-            {report.Description}
+            <html>
+            <body>
+                <p>A new result report was submitted on the Grand Prix site.</p>
+                <p>Runner name: {Encode(report.RunnerNameReported)}<br/>
+                   Date of birth: {report.DateOfBirthReported?.ToString(CultureInfo.InvariantCulture) ?? "(not provided)"}<br/>
+                   Race: {Encode(report.RaceName ?? "(not specified)")}<br/>
+                   Race date: {report.RaceDate?.ToString(CultureInfo.InvariantCulture) ?? "(not specified)"}<br/>
+                   Reporter email: {Encode(report.ReporterEmail)}</p>
+                <p>Description:</p>
+                <p style="white-space: pre-wrap">{Encode(report.Description)}</p>
+            </body>
+            </html>
             """;
 
         await _emailService.SendEmailAsync(_emailSettings.ClubNotificationEmail, "Race result report submitted", body);

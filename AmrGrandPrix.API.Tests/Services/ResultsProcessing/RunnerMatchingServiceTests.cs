@@ -703,35 +703,26 @@ public class RunnerMatchingServiceTests : IDisposable
     #region FindMatchesForProfileAsync Tests
 
     [Fact]
-    public async Task FindMatchesForProfileAsync_NameAndDobMatch_ReturnsAutoClaimConfidence()
+    public async Task FindMatchesForProfileAsync_VerifiedDob_NeverAffectsTheResult()
     {
-        // Arrange
-        var runner = new Runner
+        // Users choose their profile's DOB and see these results, so a difference between a right
+        // and a wrong guess would reveal the runner's private date of birth.
+        _context.Runners.Add(new Runner
         {
-            RunnerId = Guid.NewGuid(),
-            FirstName = "Alex",
-            LastName = "Rivera",
-            DateOfBirth = new DateOnly(1990, 1, 1),
-            Gender = Gender.Male
-        };
-        _context.Runners.Add(runner);
-        await _context.SaveChangesAsync();
-
-        var user = new ApplicationUser
-        {
-            Id = "user-1",
-            FirstName = "Alex",
-            LastName = "Rivera",
+            RunnerId = Guid.NewGuid(), FirstName = "Alex", LastName = "Rivera", Gender = Gender.Male,
             DateOfBirth = new DateOnly(1990, 1, 1)
+        });
+        await _context.SaveChangesAsync();
+        ApplicationUser UserBorn(DateOnly dob) => new()
+        {
+            Id = "user-1", FirstName = "Alex", LastName = "Rivera", DateOfBirth = dob
         };
 
-        // Act
-        var matches = await _service.FindMatchesForProfileAsync(user);
+        var right = await _service.FindMatchesForProfileAsync(UserBorn(new DateOnly(1990, 1, 1)));
+        var wrong = await _service.FindMatchesForProfileAsync(UserBorn(new DateOnly(1970, 6, 6)));
 
-        // Assert
-        var match = matches.FirstOrDefault(m => m.RunnerId == runner.RunnerId);
-        match.Should().NotBeNull();
-        match!.Confidence.Should().BeGreaterThanOrEqualTo(0.90);
+        right.Should().ContainSingle();
+        right.Should().BeEquivalentTo(wrong);
     }
 
     [Fact]
@@ -767,7 +758,7 @@ public class RunnerMatchingServiceTests : IDisposable
             RunnerId = Guid.NewGuid(),
             FirstName = "Alex",
             LastName = "Rivera",
-            DateOfBirth = new DateOnly(1990, 1, 1),
+            EstimatedBirthRange = TestData.BornIn(1990),
             Gender = Gender.Male
         };
         _context.Runners.Add(runner);
@@ -791,7 +782,7 @@ public class RunnerMatchingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task FindMatchesForProfileAsync_NameMatchesAndEstimatedBirthYearMatches_ReturnsAutoClaimConfidence()
+    public async Task FindMatchesForProfileAsync_NameMatchesAndEstimatedBirthYearMatches_ReturnsHighConfidence()
     {
         // Arrange: runner has no verified DOB (the common case for upload-created runners),
         // only an EstimatedBirthYear derived from a reported age.
@@ -834,7 +825,7 @@ public class RunnerMatchingServiceTests : IDisposable
             RunnerId = Guid.NewGuid(),
             FirstName = "Alex",
             LastName = "Rivera",
-            DateOfBirth = new DateOnly(1990, 1, 1),
+            EstimatedBirthRange = TestData.BornIn(1990),
             Gender = Gender.Male
         };
         _context.Runners.Add(runner);
@@ -946,7 +937,7 @@ public class RunnerMatchingServiceTests : IDisposable
             RunnerId = Guid.NewGuid(),
             FirstName = "William",
             LastName = "Turner",
-            DateOfBirth = new DateOnly(1990, 1, 1),
+            EstimatedBirthRange = TestData.BornIn(1990),
             Gender = Gender.Male
         };
         _context.Runners.Add(runner);

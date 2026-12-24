@@ -103,7 +103,7 @@ Create the environments (Settings → Environments → New environment):
 | Environment | Protection | Variables | Secrets |
 |---|---|---|---|
 | `sandbox` | none | `SITE_HOST=results-sandbox.alaskamountainrunners.org`, `CLUB_NOTIFICATION_EMAIL=<your address>` | `SSH_PRIVATE_KEY` (amrgp-deploy-sandbox), `POSTGRES_PASSWORD`, `JWT_SECRET`, `ANTHROPIC_API_KEY`, `TURNSTILE_SECRET_KEY`, `RESEND_API_KEY` (sandbox key) |
-| `production` | none | `SITE_HOST=results.alaskamountainrunners.org`, `CLUB_NOTIFICATION_EMAIL=akmtnrunners@gmail.com`, `POSTGRES_DATA=/mnt/pgdata/data`, and after step 10: `SERVER_IP`, `FIREWALL_GROUP_ID` | same names, prod values (amrgp-deploy-prod key, prod Resend key) |
+| `production` | none | `SITE_HOST=results.alaskamountainrunners.org`, `CLUB_NOTIFICATION_EMAIL=akmtnrunners@gmail.com` (told about result reports and runner claims; add more addresses with commas), `POSTGRES_DATA=/mnt/pgdata/data`, and after step 10: `SERVER_IP`, `FIREWALL_GROUP_ID` | same names, prod values (amrgp-deploy-prod key, prod Resend key) |
 | `sandbox-infra` | none | | |
 | `prod-infra` | **Required reviewers: you** | | |
 

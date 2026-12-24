@@ -4,22 +4,23 @@
  */
 
 import { useState, useEffect } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+import { useLinkParams } from '../../hooks/useLinkParams';
 import * as authService from '../../services/authService';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 
 export const EmailConfirmation = () => {
-  const [searchParams] = useSearchParams();
+  const linkParams = useLinkParams();
   const [status, setStatus] = useState('loading'); // loading, success, error
   const [message, setMessage] = useState('');
 
   useEffect(() => {
     const confirmEmail = async () => {
-      const userId = searchParams.get('userId');
-      const token = searchParams.get('token');
+      const userId = linkParams.get('userId');
+      const token = linkParams.get('token');
 
       if (!userId || !token) {
         setStatus('error');
@@ -38,7 +39,7 @@ export const EmailConfirmation = () => {
     };
 
     confirmEmail();
-  }, [searchParams]);
+  }, [linkParams]);
 
   return (
     <div className="flex min-h-svh items-center justify-center bg-background px-4 py-12">

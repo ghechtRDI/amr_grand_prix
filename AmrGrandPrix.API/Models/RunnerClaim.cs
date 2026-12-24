@@ -25,15 +25,15 @@ public class RunnerClaim
     public DateTime? ReviewedAt { get; set; }
 
     /// <summary>
-    /// User ID of the admin who approved or rejected this claim. Null for a claim that was
-    /// auto-approved because <see cref="MatchConfidence"/> was &gt;= 90% at submission time.
+    /// User ID of the admin who approved or rejected this claim. Null on an approved claim means it
+    /// was approved automatically, which claims at 90%+ were until December 2026.
     /// </summary>
     public string? ReviewedByUserId { get; set; }
 
     /// <summary>
     /// The profile-match confidence (0.0-1.0) computed at submission time
     /// (<see cref="Services.ResultsProcessing.IRunnerMatchingService.FindMatchesForProfileAsync"/>).
-    /// Recorded for admin audit even when the claim was auto-approved.
+    /// Shown to the admin reviewing the claim.
     /// </summary>
     public double? MatchConfidence { get; set; }
 

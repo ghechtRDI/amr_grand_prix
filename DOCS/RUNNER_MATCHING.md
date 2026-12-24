@@ -174,9 +174,10 @@ migration restores `EstimatedBirthYear` from the range midpoint.
 - **Claim matching** (`FindMatchesForProfileAsync`): user's legal, preferred (also paired with
   their last name) and alternate names vs each runner's name candidates. Confidence =
   name × 0.60 + 0.30 (birth match) + 0.10 (gender matches or user has none). A birth match means
-  the runner's verified DOB equals the user's, or (no verified DOB) the user's DOB falls inside a
-  **narrow** estimated range; category-only ranges don't count. Claims auto-approve at 0.90 and
-  queue for review at 0.80.
+  the user's DOB falls inside the runner's **narrow** estimated range; category-only ranges don't
+  count. A verified DOB is never compared: users can set any DOB on their profile and see the
+  score, so it would tell them when they'd guessed it. Claims need 0.80 and always wait for an
+  Admin (Racer Management → Claims), because the matched details are self-reported.
 - **Duplicate finder** (`RunnerMergeService.FindPotentialDuplicatesAsync`): best similarity
   across both runners' name candidates × 0.70 + 0.15 gender + 0.15 birth year (DOB year or the
   computed `EstimatedBirthYear`) within 2 years (unknown is neutral). Pairs at 0.75+ are listed.

@@ -21,6 +21,7 @@ public class AuthController : ControllerBase
     private readonly ITokenService _tokenService;
     private readonly IEmailService _emailService;
     private readonly ICaptchaService _captchaService;
+    private readonly AccountEmailLimiter _emailLimiter;
     private readonly ILogger<AuthController> _logger;
 
     public AuthController(
@@ -29,6 +30,7 @@ public class AuthController : ControllerBase
         ITokenService tokenService,
         IEmailService emailService,
         ICaptchaService captchaService,
+        AccountEmailLimiter emailLimiter,
         ILogger<AuthController> logger)
     {
         _userManager = userManager;
@@ -36,6 +38,7 @@ public class AuthController : ControllerBase
         _tokenService = tokenService;
         _emailService = emailService;
         _captchaService = captchaService;
+        _emailLimiter = emailLimiter;
         _logger = logger;
     }
 
@@ -102,6 +105,7 @@ public class AuthController : ControllerBase
     /// </summary>
     [HttpPost("login")]
     [AllowAnonymous]
+    [EnableRateLimiting("Login")]
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
     {
         if (!ModelState.IsValid)
@@ -144,7 +148,7 @@ public class AuthController : ControllerBase
         var refreshToken = _tokenService.GenerateRefreshToken();
 
         // Save refresh token
-        user.RefreshToken = refreshToken;
+        user.RefreshToken = _tokenService.HashRefreshToken(refreshToken);
         user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(7);
         user.UpdatedAt = DateTime.UtcNow;
         await _userManager.UpdateAsync(user);
@@ -190,8 +194,7 @@ public class AuthController : ControllerBase
         if (user != null)
         {
             // Invalidate refresh token
-            user.RefreshToken = null;
-            user.RefreshTokenExpiryTime = null;
+            user.RevokeRefreshToken();
             user.UpdatedAt = DateTime.UtcNow;
             await _userManager.UpdateAsync(user);
 
@@ -212,13 +215,17 @@ public class AuthController : ControllerBase
             return BadRequest(ModelState);
 
         // RefreshToken is an opaque random value (see TokenService.GenerateRefreshToken), not a JWT,
-        // so the user is looked up by the stored value directly rather than decoded as a token.
-        var user = await _userManager.Users.FirstOrDefaultAsync(u => u.RefreshToken == request.RefreshToken);
+        // so the user is looked up by its stored hash rather than decoded as a token.
+        var tokenHash = _tokenService.HashRefreshToken(request.RefreshToken);
+        var user = await _userManager.Users.FirstOrDefaultAsync(u => u.RefreshToken == tokenHash);
         if (user == null)
             return Unauthorized(new { message = "Invalid refresh token" });
 
         if (user.RefreshTokenExpiryTime == null || user.RefreshTokenExpiryTime <= DateTime.UtcNow)
             return Unauthorized(new { message = "Refresh token expired" });
+
+        if (user.IsLockedByAdmin)
+            return Unauthorized(new { message = "Account locked" });
 
         // Generate new tokens
         var userRoles = await _userManager.GetRolesAsync(user);
@@ -238,7 +245,7 @@ public class AuthController : ControllerBase
         var newRefreshToken = _tokenService.GenerateRefreshToken();
 
         // Update refresh token
-        user.RefreshToken = newRefreshToken;
+        user.RefreshToken = _tokenService.HashRefreshToken(newRefreshToken);
         user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(7);
         user.UpdatedAt = DateTime.UtcNow;
         await _userManager.UpdateAsync(user);
@@ -284,6 +291,7 @@ public class AuthController : ControllerBase
     /// </summary>
     [HttpPost("resend-confirmation")]
     [AllowAnonymous]
+    [EnableRateLimiting("ResendConfirmation")]
     public async Task<IActionResult> ResendConfirmation([FromBody] ResendConfirmationRequest request)
     {
         if (!ModelState.IsValid)
@@ -295,6 +303,10 @@ public class AuthController : ControllerBase
 
         if (user.EmailConfirmed)
             return BadRequest(new { message = "Email already confirmed" });
+
+        if (!_emailLimiter.TryAcquire(user.Id))
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                new { message = "We've already sent several emails. Please check your spam folder, or try again in 15 minutes." });
 
         // Generate new confirmation token
         var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
@@ -324,6 +336,13 @@ public class AuthController : ControllerBase
         // Always return success to prevent email enumeration
         if (user == null || !user.EmailConfirmed)
             return Ok(new { message = "If the email exists, a password reset link has been sent." });
+
+        // Same response as when it's sent, so this doesn't reveal which emails have accounts either
+        if (!_emailLimiter.TryAcquire(user.Id))
+        {
+            _logger.LogWarning("Not sending user {UserId} another password reset email yet", user.Id);
+            return Ok(new { message = "If the email exists, a password reset link has been sent." });
+        }
 
         var token = await _userManager.GeneratePasswordResetTokenAsync(user);
         var resetLink = PasswordResetLink(user.Email!, token);
@@ -361,6 +380,8 @@ public class AuthController : ControllerBase
         var result = await _userManager.ResetPasswordAsync(user, request.Token, request.NewPassword);
         if (!result.Succeeded)
             return BadRequest(new { message = "Failed to reset password", errors = result.Errors.Select(e => e.Description) });
+
+        await EndSessionAsync(user);
 
         _logger.LogInformation("Password reset successfully for user {UserId}", user.Id);
 
@@ -489,9 +510,24 @@ public class AuthController : ControllerBase
         if (!result.Succeeded)
             return BadRequest(new { message = "Failed to change password", errors = result.Errors.Select(e => e.Description) });
 
+        await EndSessionAsync(user);
+
         _logger.LogInformation("User {UserId} changed password", userId);
 
         return Ok(new { message = "Password changed successfully" });
+    }
+
+    /// <summary>
+    /// Signs the user out after a password change, so whoever held the old session can't renew it.
+    /// </summary>
+    private async Task EndSessionAsync(ApplicationUser user)
+    {
+        user.RevokeRefreshToken();
+        user.UpdatedAt = DateTime.UtcNow;
+        var result = await _userManager.UpdateAsync(user);
+        if (!result.Succeeded)
+            throw new InvalidOperationException(
+                $"Couldn't end user {user.Id}'s session: {string.Join(", ", result.Errors.Select(e => e.Code))}");
     }
 
     /// <summary>
