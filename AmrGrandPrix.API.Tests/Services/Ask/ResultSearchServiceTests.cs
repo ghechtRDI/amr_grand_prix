@@ -22,6 +22,10 @@ public class ResultSearchServiceTests
         .UseInMemoryDatabase($"Search_{Guid.NewGuid()}").Options);
     private readonly Dictionary<string, Guid> _runners = [];
 
+    private readonly Dictionary<string, Guid> _races = [];
+
+    private Guid RaceId(string key) => _races.TryGetValue(key, out var id) ? id : _races[key] = Guid.NewGuid();
+
     private void Add(string runner, int minutes, Gender gender = Gender.Male, string? age = "30-39", int year = 2024,
         string series = Marathon, string course = "Adult", ResultStatus status = ResultStatus.Finished, int? placeGender = null)
     {
@@ -29,17 +33,17 @@ public class ResultSearchServiceTests
             _runners[runner] = id = Guid.NewGuid();
         _db.Results.Add(new SearchResultRow
         {
-            ResultId = Guid.NewGuid(), RaceId = Guid.NewGuid(), RunnerId = id, RunnerName = runner,
+            ResultId = Guid.NewGuid(), RaceId = RaceId($"{series}|{course}|{year}"), RunnerId = id, RunnerName = runner,
             Series = series, Course = course, Year = year, RaceDate = new DateOnly(year, 7, 4), Gender = gender,
             AgeCategory = age, Status = status, PlaceGender = placeGender,
             Time = status == ResultStatus.Finished ? TimeSpan.FromMinutes(minutes) : null
         });
     }
 
-    private async Task<ResultSearchResult> SearchAsync(ResultSearchArgs args)
+    private async Task<ResultSearchResult> SearchAsync(ResultSearchArgs args, Asker? asker = null)
     {
         await _db.SaveChangesAsync();
-        return await new ResultSearchService(_db).SearchAsync(args, Courses);
+        return await new ResultSearchService(_db).SearchAsync(args, Courses, asker);
     }
 
     private static IEnumerable<string> Names(ResultSearchGroup group) => group.Rows.Select(r => r.RunnerName);
@@ -109,10 +113,71 @@ public class ResultSearchServiceTests
         Add("Bob Baker", 200, year: 2025, series: "Crow Pass Crossing", course: RaceVariant.StandardName);
         Add("Bob Cole", 46);
 
-        var result = await SearchAsync(new() { Runner = "BAKER bob" });
+        var result = await SearchAsync(new() { Runners = ["BAKER bob"] });
 
         result.Groups.Single().Rows.Select(r => r.RaceName).Should().Equal("Crow Pass Crossing", "Mount Marathon Race – Adult");
-        result.MatchedRunners.Should().Equal("Bob Baker");
+        result.Notes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Me_IsTheLinkedRunner_EvenWhenOthersShareTheName()
+    {
+        Add("Bob Baker", 45);
+        var me = _runners["Bob Baker"];
+        _runners.Remove("Bob Baker");
+        Add("Bob Baker", 50, year: 2023);
+
+        var result = await SearchAsync(new() { Runners = ["Me"] }, new Asker(me, "Bob Baker"));
+        result.Groups.Single().Rows.Should().ContainSingle().Which.RunnerId.Should().Be(me);
+        result.Filters.Should().Contain("Runner: Bob Baker");
+
+        var byName = await SearchAsync(new() { Runners = ["Bob Baker"] });
+        byName.Notes.Should().ContainSingle().Which.Should().Contain("2 different runners");
+    }
+
+    [Fact]
+    public async Task CoursesInCommon_ShowsEachRunnersBestOnSharedCourses()
+    {
+        const string crowPass = "Crow Pass Crossing";
+        Add("Bob Baker", 45, year: 2022);
+        Add("Bob Baker", 44, year: 2023);
+        Add("Cal Cole", 47, year: 2024);
+        Add("Bob Baker", 200, series: crowPass, course: RaceVariant.StandardName);
+
+        var result = await SearchAsync(new() { Runners = ["Bob Baker", "Cal Cole"], InCommon = ResultInCommon.Course });
+
+        var group = result.Groups.Should().ContainSingle().Subject;
+        group.Label.Should().Be("Mount Marathon Race – Adult");
+        group.Rows.Select(r => r.Time!.Value.TotalMinutes).Should().Equal(44, 47);
+        result.HeadToHead.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task RacesInCommon_CountsWhoWasFaster()
+    {
+        foreach (var (year, bob, cal) in new[] { (2021, 45, 50), (2022, 46, 45), (2023, 44, 48), (2024, 47, 47) })
+        {
+            Add("Bob Baker", bob, year: year);
+            Add("Cal Cole", cal, year: year);
+        }
+        Add("Bob Baker", 40, year: 2025);
+
+        var result = await SearchAsync(new() { Runners = ["Bob Baker", "Cal Cole"], InCommon = ResultInCommon.Race });
+
+        result.Groups.Single().TotalResults.Should().Be(8);
+        result.HeadToHead.Should().Be("Races both finished: 4. Bob Baker was faster in 2, Cal Cole in 1, tied in 1.");
+    }
+
+    [Fact]
+    public async Task NothingInCommon_FindsNothing()
+    {
+        Add("Bob Baker", 45, year: 2022);
+        Add("Cal Cole", 47, year: 2023);
+
+        var result = await SearchAsync(new() { Runners = ["Bob Baker", "Cal Cole"], InCommon = ResultInCommon.Race });
+
+        result.Groups.Should().BeEmpty();
+        result.HeadToHead.Should().BeNull();
     }
 
     [Fact]
@@ -149,7 +214,11 @@ public class ResultSearchServiceTests
         { new() { Limit = 1000 }, "*limit*" },
         { new() { AgeCategories = ["35-39"] }, "*age category*" },
         { new() { YearFrom = 2025, YearTo = 2024 }, "*year_from*" },
-        { new() { Runner = " " }, "*runner is empty*" }
+        { new() { Runners = [" "] }, "*is empty*" },
+        { new() { Runners = ["Nobody Known"] }, "*Nobody named*" },
+        { new() { Runners = ["me"] }, "*no linked runner profile*" },
+        { new() { Runners = ["me"], InCommon = ResultInCommon.Race }, "*two or more*" },
+        { new() { Runners = ["a", "b", "c", "d", "e", "f"] }, "*at most 5*" }
     };
 
     [Theory]
@@ -177,11 +246,16 @@ public class ResultSearchServiceTests
     /// should be a deliberate decision that the field is public.
     /// </summary>
     [Fact]
-    public void SearchRow_HasOnlyPublicFields()
+    public void SearchRows_HaveOnlyPublicFields()
     {
         typeof(SearchResultRow).GetProperties().Select(p => p.Name).Should().BeEquivalentTo(
             "ResultId", "RaceId", "RunnerId", "RunnerName", "Series", "Course", "Year", "RaceDate", "IsGrandPrixRace",
             "Gender", "AgeCategory", "IsAgeInferred", "Status", "Time", "Place", "PlaceGender", "IsCourseRecord");
-        _db.Model.GetEntityTypes().Select(e => e.ClrType).Should().BeEquivalentTo([typeof(SearchResultRow), typeof(SearchCourse)]);
+        typeof(SearchStandingRow).GetProperties().Select(p => p.Name).Should().BeEquivalentTo(
+            "StandingId", "RunnerId", "RunnerName", "Year", "Division", "AgeCategory", "Rank", "TotalPoints", "IsFinal");
+        typeof(SearchPointsRow).GetProperties().Select(p => p.Name).Should().BeEquivalentTo(
+            "PointsId", "RunnerId", "RaceId", "Series", "Course", "Year", "RaceDate", "Division", "AgeCategory", "Points", "IsRecordBonus");
+        _db.Model.GetEntityTypes().Select(e => e.ClrType).Should().BeEquivalentTo(
+            [typeof(SearchResultRow), typeof(SearchCourse), typeof(SearchStandingRow), typeof(SearchPointsRow)]);
     }
 }

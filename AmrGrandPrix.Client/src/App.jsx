@@ -7,6 +7,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { AuthProvider } from './contexts/AuthContext';
+import { useAuth } from './hooks/useAuth';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import NavBar from './components/layout/NavBar';
@@ -26,7 +27,7 @@ const ResetPassword = lazy(() => import('./components/auth/ResetPassword'));
 const Landing = lazy(() => import('./pages/Landing'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 const Profile = lazy(() => import('./pages/Profile'));
-const Ask = lazy(() => import('./pages/Ask'));
+const AskDrawer = lazy(() => import('./components/ask/AskDrawer'));
 const Standings = lazy(() => import('./pages/Standings'));
 const RaceResults = lazy(() => import('./pages/RaceResults'));
 const ResultsBrowser = lazy(() => import('./pages/ResultsBrowser'));
@@ -50,6 +51,16 @@ const RouteFallback = () => (
     <p>Loading...</p>
   </div>
 );
+
+// Signed-in users only (each question costs LLM tokens). Unmounting on logout clears the conversation.
+const AskGate = () => {
+  const { user } = useAuth();
+  return user && (
+    <Suspense fallback={null}>
+      <AskDrawer key={user.id ?? user.email} />
+    </Suspense>
+  );
+};
 
 function App() {
   return (
@@ -92,18 +103,6 @@ function App() {
                   <ProtectedRoute>
                     <PageMeta title="Your Profile" noindex>
                       <Profile />
-                    </PageMeta>
-                  </ProtectedRoute>
-                }
-              />
-
-              {/* Natural-language search - requires login (each question costs LLM tokens) */}
-              <Route
-                path="/ask"
-                element={
-                  <ProtectedRoute>
-                    <PageMeta title="Ask About Results" noindex>
-                      <Ask />
                     </PageMeta>
                   </ProtectedRoute>
                 }
@@ -187,6 +186,7 @@ function App() {
             </Routes>
           </Suspense>
           <Footer />
+          <AskGate />
         </AuthProvider>
       </ThemeProvider>
     </Router>

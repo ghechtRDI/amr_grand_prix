@@ -76,6 +76,29 @@ public class ResultsProcessingService : IResultsProcessingService
         }
     }
 
+    public void FlagTimesNotInSource(List<ResultRow> rows, string? sourceText)
+    {
+        if (string.IsNullOrEmpty(sourceText))
+            return;
+
+        static string Number(Match m) => m.Value.TrimEnd('.', ',');
+        var sourceTimes = Regex.Matches(sourceText, @"\d[\d:.,]*").Select(Number).ToHashSet();
+        var timed = rows
+            .Select(r => (Row: r, Time: Regex.Match(r.TimeString ?? "", @"\d[\d:.,]*")))
+            .Where(r => r.Time.Success)
+            .ToList();
+        var missing = timed.Where(r => !sourceTimes.Contains(Number(r.Time))).ToList();
+
+        // If most are missing, the file writes times in a form the LLM had to convert, so a
+        // difference says nothing about any one row
+        if (missing.Count * 2 > timed.Count)
+            return;
+
+        foreach (var (row, _) in missing)
+            row.ValidationIssues.Add(new() { Field = "Time", Severity = ValidationSeverity.Warning,
+                                             Message = $"\"{row.TimeString}\" isn't in the uploaded file, so the AI may have misread it. Check the source." });
+    }
+
     private ResultRow ProcessSingleRow(
         ExtractedRow row, Gender? sectionGender, string? courseVariant, bool useLastFirst, int rowNumber)
     {

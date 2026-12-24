@@ -7,12 +7,21 @@ public enum ResultSort { Fastest, Slowest, Place, Newest, Oldest }
 
 public enum ResultGrouping { Gender, AgeCategory, Year, Course }
 
+public enum ResultInCommon { Race, Course }
+
 /// <summary>The arguments of the model's <c>search_results</c> tool (snake_case JSON).</summary>
 public record ResultSearchArgs
 {
     public string? Series { get; init; }
     public string? Course { get; init; }
-    public string? Runner { get; init; }
+
+    /// <summary>Results of any of these people; "me" is the person asking.</summary>
+    public List<string>? Runners { get; init; }
+
+    /// <summary>
+    /// For comparing people: only races (same day) or courses (any year) all of them finished.
+    /// </summary>
+    public ResultInCommon? InCommon { get; init; }
     public Gender? Gender { get; init; }
     public List<string>? AgeCategories { get; init; }
     public int? YearFrom { get; init; }
@@ -25,11 +34,13 @@ public record ResultSearchArgs
 
     /// <summary>
     /// Rankings are split by gender unless this is set, the question names a gender, or it's about
-    /// one runner. A default here because the model doesn't reliably ask for the split itself.
+    /// particular runners. A default here because the model doesn't reliably ask for the split itself.
     /// </summary>
     public bool CombineGenders { get; init; }
     public ResultSort? Sort { get; init; }
-    public int Limit { get; init; } = 10;
+
+    /// <summary>Rows per group. Default 10, or enough for every shared race or course.</summary>
+    public int? Limit { get; init; }
 
     /// <summary>Only each runner's first result (in sort order) within a group.</summary>
     public bool? BestPerRunner { get; init; }
@@ -44,9 +55,15 @@ public record ResultSearchResult
     public required IReadOnlyList<string> Filters { get; init; }
     public required IReadOnlyList<ResultSearchGroup> Groups { get; init; }
 
-    /// <summary>Different runners whose names matched the runner filter (empty without one).</summary>
+    /// <summary>
+    /// Who finished ahead how often, when two runners' shared races are compared. Counted here
+    /// because the model can't be trusted to tally rows.
+    /// </summary>
+    public string? HeadToHead { get; init; }
+
+    /// <summary>Warnings for the model, e.g. a name that matched several runners.</summary>
     [JsonIgnore]
-    public IReadOnlyList<string> MatchedRunners { get; init; } = [];
+    public IReadOnlyList<string> Notes { get; init; } = [];
 
     /// <summary>
     /// Set when age groups were used and some matching results have a missing or inferred age, so

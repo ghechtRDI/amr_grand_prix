@@ -1,14 +1,17 @@
 /**
  * Ask Service
- * Natural-language search over race results (signed-in users only).
+ * Natural-language search over race results and Grand Prix standings (signed-in users only).
  */
 
 import { authHeaders, readError } from './api';
 
 /**
- * { answer, searches: [{ filters: [text], ageGroupsMayBeIncomplete,
+ * { answer, searches: [{ filters: [text], ageGroupsMayBeIncomplete, headToHead,
  *   groups: [{ label, totalResults, totalRunners, rows: [{ raceId, runnerId, runnerName, raceName, year,
- *     gender, ageCategory, status, time, place, placeGender, isCourseRecord }] }] }] }
+ *     gender, ageCategory, status, time, place, placeGender, isCourseRecord }] }] }],
+ *   standings: [{ filters: [text], tentativeYears: [year],
+ *     groups: [{ label, totalStandings, rows: [{ runnerId, runnerName, year, gender, ageCategory, rank,
+ *       totalPoints, races: [{ raceId, raceName, points, counted, isRecordBonus }] }] }] }] }
  */
 export const askQuestion = async (question) => {
   const response = await fetch('/api/ask', {

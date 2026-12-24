@@ -185,6 +185,27 @@ public class ResultsProcessingServiceTests
     }
 
     [Fact]
+    public void FlagTimesNotInSource_WarnsOnlyOnTheMisreadTime()
+    {
+        var rows = new[] { "1:51:11,8", "0:52:52,6*", "42:30", null }
+            .Select(t => new ResultRow { TimeString = t, ValidationIssues = [] }).ToList();
+
+        _service.FlagTimesNotInSource(rows, "1 Ann 0:51:11,8\n2 Bea 0:52:52,6\n3 Cy 42:30.");
+
+        rows.Select(r => r.ValidationIssues.Count).Should().Equal(1, 0, 0, 0);
+    }
+
+    [Fact]
+    public void FlagTimesNotInSource_SaysNothing_WhenTheFileUsesAnotherFormat()
+    {
+        var rows = new List<ResultRow> { new() { TimeString = "42:30", ValidationIssues = [] } };
+
+        _service.FlagTimesNotInSource(rows, "Ann,42m30s");
+
+        rows[0].ValidationIssues.Should().BeEmpty();
+    }
+
+    [Fact]
     public void ValidateRow_ExcessiveTime_ReturnsWarning()
     {
         var row = new ResultRow { Name = "John Doe", Age = 35, Place = 1, Time = TimeSpan.FromHours(25), Gender = Gender.Male, Status = ResultStatus.Finished };

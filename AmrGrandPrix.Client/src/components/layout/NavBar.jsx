@@ -123,12 +123,6 @@ export default function NavBar() {
             Athletes
           </NavLink>
 
-          {authed && (
-            <NavLink to="/ask" className={navLinkClass}>
-              Ask
-            </NavLink>
-          )}
-
           {isAdminOrManager && (
             <DropdownMenu>
               <DropdownMenuTrigger className={dropdownTriggerClass(isAdminSectionActive)}>
@@ -201,12 +195,6 @@ export default function NavBar() {
           <NavLink to="/athletes" className={navLinkClass}>
             Athletes
           </NavLink>
-
-          {authed && (
-            <NavLink to="/ask" className={navLinkClass}>
-              Ask
-            </NavLink>
-          )}
 
           {isAdminOrManager && (
             <>

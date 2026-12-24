@@ -37,3 +37,43 @@ public class SearchCourse
     public int FirstYear { get; set; }
     public int LastYear { get; set; }
 }
+
+/// <summary>
+/// One runner's season standing in one Grand Prix division: a row of the
+/// <c>search.grand_prix_standings</c> view.
+/// </summary>
+public class SearchStandingRow
+{
+    public Guid StandingId { get; set; }
+    public Guid RunnerId { get; set; }
+    public string RunnerName { get; set; } = string.Empty;
+    public int Year { get; set; }
+    public Division Division { get; set; }
+
+    /// <summary>Null for the Open divisions.</summary>
+    public string? AgeCategory { get; set; }
+    public int Rank { get; set; }
+    public int TotalPoints { get; set; }
+
+    /// <summary>Whether the season is finalized; otherwise its standings can still change.</summary>
+    public bool IsFinal { get; set; }
+}
+
+/// <summary>
+/// The Grand Prix points a runner scored in one race and division: a row of the
+/// <c>search.grand_prix_points</c> view.
+/// </summary>
+public class SearchPointsRow
+{
+    public Guid PointsId { get; set; }
+    public Guid RunnerId { get; set; }
+    public Guid RaceId { get; set; }
+    public string Series { get; set; } = string.Empty;
+    public string Course { get; set; } = string.Empty;
+    public int Year { get; set; }
+    public DateOnly RaceDate { get; set; }
+    public Division Division { get; set; }
+    public string? AgeCategory { get; set; }
+    public int Points { get; set; }
+    public bool IsRecordBonus { get; set; }
+}

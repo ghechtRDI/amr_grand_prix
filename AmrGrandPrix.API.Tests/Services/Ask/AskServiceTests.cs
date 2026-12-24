@@ -18,7 +18,9 @@ public class AskServiceTests
 {
     private readonly FakeAnthropic _api = new();
 
-    private async Task<AskResponse> AskAsync(params object[] responses)
+    private Task<AskResponse> AskAsync(params object[] responses) => AskAsAsync(null, responses);
+
+    private async Task<AskResponse> AskAsAsync(Asker? asker, params object[] responses)
     {
         foreach (var r in responses) _api.Responses.Enqueue(r);
         var db = new SearchDbContext(new DbContextOptionsBuilder<SearchDbContext>().UseInMemoryDatabase($"Ask_{Guid.NewGuid()}").Options);
@@ -28,11 +30,16 @@ public class AskServiceTests
             ResultId = Guid.NewGuid(), RunnerId = Guid.NewGuid(), RunnerName = "Bob Baker", Series = "Bird Ridge", Course = "Hill Climb",
             Year = 2024, Gender = Gender.Male, Status = ResultStatus.Finished, Time = TimeSpan.FromMinutes(42), Place = 1, PlaceGender = 1
         });
+        db.Standings.Add(new SearchStandingRow
+        {
+            StandingId = Guid.NewGuid(), RunnerId = Guid.NewGuid(), RunnerName = "Bob Baker", Year = 2024,
+            Division = Division.OpenMale, Rank = 1, TotalPoints = 100
+        });
         await db.SaveChangesAsync();
         var client = new AnthropicClient { ApiKey = "test", HttpClient = new HttpClient(_api), MaxRetries = 0 };
-        var service = new AskService(client, new ResultSearchService(db),
+        var service = new AskService(client, new ResultSearchService(db), new StandingsSearchService(db),
             Options.Create(new AskSettings { MaxModelCalls = 3 }), NullLogger<AskService>.Instance);
-        return await service.AskAsync("Who is fastest at Bird Ridge?");
+        return await service.AskAsync("Who is fastest at Bird Ridge?", asker);
     }
 
     private static object Message(string stopReason, params object[] content) => new
@@ -56,6 +63,31 @@ public class AskServiceTests
         response.Searches.Single().Groups.Single().Rows.Single().Time.Should().Be(TimeSpan.FromMinutes(42));
         // The thinking block goes back untouched, followed by the rows
         _api.Requests[1].Should().Contain("\"signature\":\"sig\"").And.Contain("Bob Baker | Bird Ridge");
+    }
+
+    [Fact]
+    public async Task StandingsSearch_IsReturnedSeparately()
+    {
+        var response = await AskAsync(
+            Message("tool_use", new { type = "tool_use", id = "toolu_1", name = "search_standings", input = new { max_rank = 1 } }),
+            Message("end_turn", Text("Bob Baker.")));
+
+        response.Searches.Should().BeEmpty();
+        response.Standings.Single().Groups.Single().Rows.Single().TotalPoints.Should().Be(100);
+        _api.Requests[1].Should().Contain("1 | Bob Baker | 2024 (not final)");
+    }
+
+    [Fact]
+    public async Task Asker_IsNamedInTheQuestion_NotTheSharedSystemPrompt()
+    {
+        await AskAsAsync(new Asker(Guid.NewGuid(), "Galen Hecht"), Message("end_turn", Text("Hi.")));
+        await AskAsync(Message("end_turn", Text("Hi.")));
+
+        var linked = JsonDocument.Parse(_api.Requests[0]).RootElement;
+        linked.GetProperty("messages").GetRawText().Should().Contain("Galen Hecht");
+        _api.Requests[1].Should().Contain("no linked runner profile");
+        linked.GetProperty("system").GetRawText().Should().Be(
+            JsonDocument.Parse(_api.Requests[1]).RootElement.GetProperty("system").GetRawText());
     }
 
     [Theory]

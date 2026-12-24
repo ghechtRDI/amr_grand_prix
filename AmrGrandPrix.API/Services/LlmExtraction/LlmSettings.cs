@@ -10,7 +10,7 @@ public class LlmSettings
 public class AnthropicLlmSettings
 {
     public string ApiKey { get; set; } = string.Empty;
-    public string Model { get; set; } = "claude-haiku-4-5-20251001";
+    public string Model { get; set; } = "claude-haiku-5-5";
 }
 
 public class OllamaLlmSettings

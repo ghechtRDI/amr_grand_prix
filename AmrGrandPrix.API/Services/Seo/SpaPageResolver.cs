@@ -79,7 +79,6 @@ public class SpaPageResolver
         ["reset-password"] = SpaPage.Private("Reset Password"),
         ["unauthorized"] = SpaPage.Private("Unauthorized"),
         ["profile"] = SpaPage.Private("Your Profile"),
-        ["ask"] = SpaPage.Private("Ask About Results"),
         ["admin/results"] = SpaPage.Private("Results Management"),
         ["admin/results/upload"] = SpaPage.Private("Upload Results"),
         ["admin/runners"] = SpaPage.Private("Racer Management"),

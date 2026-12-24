@@ -159,6 +159,7 @@ builder.Services.AddSingleton(_ => new Anthropic.AnthropicClient
     MaxRetries = 1
 });
 builder.Services.AddScoped<ResultSearchService>();
+builder.Services.AddScoped<StandingsSearchService>();
 builder.Services.AddScoped<AskService>();
 
 // LLM extraction services
