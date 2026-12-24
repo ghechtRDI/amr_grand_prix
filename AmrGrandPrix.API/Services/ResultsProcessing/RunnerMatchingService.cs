@@ -202,19 +202,13 @@ public class RunnerMatchingService : IRunnerMatchingService
             if (similarity < MinimumNameSimilarity)
                 continue;
 
-            // Race results essentially never carry a verified DOB, so a runner's DateOfBirth is
-            // rarely set. The estimated birth date range (narrowed from reported ages) is the
-            // realistic signal here: the user's DOB falling inside a narrow range (one reported
-            // age or tighter) counts the same as an exact verified DOB match. Category-only
-            // ranges span a decade and say too little to count.
-            var dobMatch = user.DateOfBirth.HasValue && runner.DateOfBirth.HasValue &&
-                           user.DateOfBirth.Value == runner.DateOfBirth.Value;
-
+            // Compared only with the estimated birth date range, which comes from the ages in
+            // public results. A verified DOB is private and must not affect the score: users can
+            // set any DOB on their profile, so the score would tell them when they'd guessed it.
+            // Category-only ranges span a decade and say too little to count.
             var estimatedRange = runner.EstimatedBirthRange;
-            var rangeMatch = !runner.DateOfBirth.HasValue && user.DateOfBirth.HasValue &&
-                             estimatedRange.IsNarrow && estimatedRange.Contains(user.DateOfBirth.Value);
-
-            var yearOfBirthMatch = dobMatch || rangeMatch;
+            var yearOfBirthMatch = user.DateOfBirth.HasValue &&
+                                   estimatedRange.IsNarrow && estimatedRange.Contains(user.DateOfBirth.Value);
 
             // The user isn't required to set a gender on their profile, so an unset gender
             // doesn't penalize the match — it just means this signal has nothing to add.
@@ -232,8 +226,8 @@ public class RunnerMatchingService : IRunnerMatchingService
                 HasVerifiedDateOfBirth = runner.DateOfBirth.HasValue,
                 AgeCategory = runnerAgeCategory,
                 Gender = runner.Gender,
-                // Name (60%) is the primary signal; a birth-date match — verified DOB or, failing
-                // that, the estimated range — (30%) and a gender match (10%) corroborate it.
+                // Name (60%) is the primary signal; a birth-date match against the estimated
+                // range (30%) and a gender match (10%) corroborate it.
                 Confidence = Math.Min((similarity * 0.60) + (yearOfBirthMatch ? 0.30 : 0.0) + (genderMatch ? 0.10 : 0.0), 1.0),
                 NameMatch = similarity >= 0.90,
                 AgeMatch = yearOfBirthMatch,

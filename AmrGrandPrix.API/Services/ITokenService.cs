@@ -15,6 +15,12 @@ public interface ITokenService
     string GenerateRefreshToken();
 
     /// <summary>
+    /// The form a refresh token is stored and looked up in, so reading the database doesn't
+    /// yield usable sessions. Unsalted on purpose: the token is already 64 random bytes.
+    /// </summary>
+    string HashRefreshToken(string refreshToken);
+
+    /// <summary>
     /// Validates a token and returns the claims principal if valid
     /// </summary>
     ClaimsPrincipal? ValidateToken(string token);

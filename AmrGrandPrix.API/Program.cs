@@ -106,16 +106,21 @@ builder.Services.AddAuthorization(options =>
 // Email & Token services
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<ITokenService, TokenService>();
+builder.Services.AddSingleton<AccountEmailLimiter>();
 
 // Captcha (Cloudflare Turnstile) verification for public bot-sensitive endpoints
 builder.Services.AddHttpClient<TurnstileCaptchaService>();
 builder.Services.AddScoped<ICaptchaService>(sp => sp.GetRequiredService<TurnstileCaptchaService>());
 
-// Rate limiting for public, bot-sensitive endpoints (registration, result reports),
-// partitioned by remote IP.
+// Rate limiting for public, bot-sensitive endpoints (registration, result reports, login,
+// account emails), partitioned by remote IP.
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // The client shows an error's message to the user
+    options.OnRejected = async (context, cancellationToken) =>
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            new { message = "Too many attempts. Please wait a few minutes and try again." }, cancellationToken);
 
     options.AddPolicy("PublicFormSubmission", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
@@ -139,6 +144,29 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0
             }));
 
+    // Same reason, own bucket. AccountEmailLimiter also caps both kinds of email per inbox.
+    options.AddPolicy("ResendConfirmation", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(15),
+                QueueLimit = 0
+            }));
+
+    // Slows down trying leaked passwords across many accounts, which per-account lockout doesn't
+    // catch. Loose, because everyone on a shared network (a race, an office) has the same IP.
+    options.AddPolicy("Login", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
+                Window = TimeSpan.FromMinutes(10),
+                QueueLimit = 0
+            }));
+
     // Each question costs LLM tokens. Per user, so UseRateLimiter must run after authentication.
     options.AddPolicy(AskController.RateLimitPolicy, httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
@@ -147,6 +175,17 @@ builder.Services.AddRateLimiter(options =>
             {
                 PermitLimit = askSettings.QuestionsPerDay,
                 Window = TimeSpan.FromDays(1),
+                QueueLimit = 0
+            }));
+
+    // Claim suggestions load every runner, and could be used to probe the runner list
+    options.AddPolicy(RunnerClaimsController.RateLimitPolicy, httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(10),
                 QueueLimit = 0
             }));
 });
@@ -234,6 +273,9 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.KnownProxies.Clear();
 });
 
+// Browsers then refuse plain HTTP for this host. Only sent over HTTPS, and never for localhost.
+builder.Services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(180));
+
 builder.Services.AddHealthChecks();
 
 // Short-lived caches for hot public reads (e.g. the landing page's site totals, the sitemap)
@@ -276,6 +318,21 @@ app.UseForwardedHeaders();
 
 if (app.Environment.IsDevelopment())
     app.MapOpenApi();
+
+if (!app.Environment.IsDevelopment())
+    app.UseHsts();
+
+// Before UseStaticFiles, so every response gets them. There is no full Content-Security-Policy:
+// Turnstile, Google Analytics, and index.html's inline theme script would each need allowing.
+app.Use((context, next) =>
+{
+    var headers = context.Response.Headers;
+    headers.XContentTypeOptions = "nosniff";
+    headers.XFrameOptions = "DENY";
+    headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+    headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    return next(context);
+});
 
 // No UseHttpsRedirection: the container only listens on HTTP, and Cloudflare/Caddy
 // redirect HTTP to HTTPS before a request reaches the app.

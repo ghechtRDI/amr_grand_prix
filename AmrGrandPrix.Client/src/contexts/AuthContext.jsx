@@ -118,8 +118,8 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   /**
-   * Re-fetch the current user from the server, e.g. after an instant claim approval sets
-   * RunnerId server-side and the cached user object needs to catch up.
+   * Re-fetch the current user from the server, e.g. after an admin approves a claim,
+   * which sets RunnerId server-side, and the cached user object needs to catch up.
    */
   const refreshUser = useCallback(async () => {
     try {

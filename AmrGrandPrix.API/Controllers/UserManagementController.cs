@@ -168,6 +168,9 @@ public class UserManagementController : ControllerBase
 
         if (request.Locked)
         {
+            // Saved together with the lockout below; otherwise their session could be renewed forever
+            user.RevokeRefreshToken();
+
             // Lock user for 100 years (effectively permanent)
             var result = await _userManager.SetLockoutEndDateAsync(user, DateTimeOffset.UtcNow.AddYears(100));
             if (!result.Succeeded)

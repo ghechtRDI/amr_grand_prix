@@ -10,6 +10,9 @@ public class EmailSettings
     public string? SmtpUsername { get; set; }
     public string? SmtpPassword { get; set; }
 
-    /// <summary>Recipient for result-report notifications (the club inbox in production)</summary>
+    /// <summary>
+    /// Who is told about result reports and runner claims (the club inbox in production).
+    /// Separate several addresses with commas.
+    /// </summary>
     public string ClubNotificationEmail { get; set; } = string.Empty;
 }

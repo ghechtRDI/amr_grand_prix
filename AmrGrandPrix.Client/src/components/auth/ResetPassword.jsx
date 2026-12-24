@@ -4,9 +4,10 @@
  */
 
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { useLinkParams } from '../../hooks/useLinkParams';
 import { resetPassword } from '../../services/authService';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,10 +28,10 @@ function errorMessages(err) {
 }
 
 export const ResetPassword = () => {
-  const [searchParams] = useSearchParams();
+  const linkParams = useLinkParams();
   const navigate = useNavigate();
-  const email = searchParams.get('email') || '';
-  const token = searchParams.get('token') || '';
+  const email = linkParams.get('email') || '';
+  const token = linkParams.get('token') || '';
 
   const [done, setDone] = useState(false);
   const [errorList, setErrorList] = useState([]);

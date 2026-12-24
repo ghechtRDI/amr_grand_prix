@@ -43,6 +43,9 @@ public class TokenService : ITokenService
         return Convert.ToBase64String(randomNumber);
     }
 
+    public string HashRefreshToken(string refreshToken) =>
+        Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(refreshToken)));
+
     public ClaimsPrincipal? ValidateToken(string token)
     {
         var tokenValidationParameters = new TokenValidationParameters
