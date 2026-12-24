@@ -215,7 +215,7 @@ pg_restore --exit-on-error --no-owner --no-privileges -d amr_grand_prix prod.dum
 
 ```bash
 psql amr_grand_prix -c 'select count(*) from "RaceResults"'
-cd AmrGrandPrix.API && dotnet ef migrations list   # none "(Pending)"; if your branch adds migrations, dotnet ef database update
+cd AmrGrandPrix.API && dotnet ef migrations list --context ApplicationDbContext   # none "(Pending)"; if your branch adds migrations, dotnet ef database update --context ApplicationDbContext
 ```
 
 Then run the API and client and compare a few pages (standings, a runner, a race) with the live site. Logins are now the production accounts; local email still goes to MailHog.
@@ -236,11 +236,11 @@ Moves everything in your dev database (series, races, results, runners, standing
 
 ```bash
 cd AmrGrandPrix.API
-dotnet ef migrations list     # every migration should be applied, none "(Pending)"
-dotnet ef database update     # if any are pending
+dotnet ef migrations list --context ApplicationDbContext     # every migration should be applied, none "(Pending)"
+dotnet ef database update --context ApplicationDbContext     # if any are pending
 ```
 
-If your local database has migrations from an unmerged branch, merge them and deploy first, or roll the local database back with `dotnet ef database update <LastMigrationOnMain>`.
+If your local database has migrations from an unmerged branch, merge them and deploy first, or roll the local database back with `dotnet ef database update --context ApplicationDbContext <LastMigrationOnMain>`.
 
 **2. Dump it locally.** Add `-h`/`-U` to match your local connection string if needed:
 

@@ -912,6 +912,7 @@ public class ResultsController : ControllerBase
     {
         var sections = _llmExtractionService.RehydrateSections(batch.RawLlmJson ?? "{}", batch.FileName);
         var results = await _resultsProcessingService.ProcessResultsAsync(sections);
+        _resultsProcessingService.FlagTimesNotInSource(results, batch.ExtractedText);
         // A section labeled with a course outside routeTo stays unmatched so it stands out in Data Review.
         _resultsProcessingService.AssignVariants(results, routeTo);
         return await _runnerMatchingService.FindMatchesForResultsAsync(results, raceDate);

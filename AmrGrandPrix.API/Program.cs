@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -7,8 +8,10 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using AmrGrandPrix.API.Data;
+using AmrGrandPrix.API.Controllers;
 using AmrGrandPrix.API.Models;
 using AmrGrandPrix.API.Services;
+using AmrGrandPrix.API.Services.Ask;
 using AmrGrandPrix.API.Services.Captcha;
 using AmrGrandPrix.API.Services.LlmExtraction;
 using AmrGrandPrix.API.Services.LlmExtraction.Providers;
@@ -21,12 +24,23 @@ builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("Jwt"))
 builder.Services.Configure<EmailSettings>(builder.Configuration.GetSection("Email"));
 builder.Services.Configure<LlmSettings>(builder.Configuration.GetSection("Llm"));
 builder.Services.Configure<CaptchaSettings>(builder.Configuration.GetSection("Captcha"));
+builder.Services.Configure<AskSettings>(builder.Configuration.GetSection("Ask"));
+var askSettings = builder.Configuration.GetSection("Ask").Get<AskSettings>() ?? new AskSettings();
 
 // Add DbContext with PostgreSQL (or InMemory for testing)
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
     if (builder.Environment.IsEnvironment("Testing"))
         options.UseInMemoryDatabase("TestDatabase");
+    else
+        options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"));
+});
+
+// Read-only, public-fields-only views for natural-language search (see SearchDbContext)
+builder.Services.AddDbContext<SearchDbContext>(options =>
+{
+    if (builder.Environment.IsEnvironment("Testing"))
+        options.UseInMemoryDatabase("SearchTestDatabase");
     else
         options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"));
 });
@@ -124,7 +138,29 @@ builder.Services.AddRateLimiter(options =>
                 Window = TimeSpan.FromMinutes(15),
                 QueueLimit = 0
             }));
+
+    // Each question costs LLM tokens. Per user, so UseRateLimiter must run after authentication.
+    options.AddPolicy(AskController.RateLimitPolicy, httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = askSettings.QuestionsPerDay,
+                Window = TimeSpan.FromDays(1),
+                QueueLimit = 0
+            }));
 });
+
+// Natural-language search
+builder.Services.AddSingleton(_ => new Anthropic.AnthropicClient
+{
+    ApiKey = askSettings.ApiKey is { Length: > 0 } askKey ? askKey : builder.Configuration["Llm:Anthropic:ApiKey"],
+    Timeout = TimeSpan.FromSeconds(30),
+    MaxRetries = 1
+});
+builder.Services.AddScoped<ResultSearchService>();
+builder.Services.AddScoped<StandingsSearchService>();
+builder.Services.AddScoped<AskService>();
 
 // LLM extraction services
 builder.Services.AddHttpClient<AnthropicLlmProvider>(client =>
@@ -250,9 +286,10 @@ app.UseStaticFiles();
 
 app.UseRouting();
 app.UseCors("AppPolicy");
-app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+// After auth: the Ask policy counts per user
+app.UseRateLimiter();
 app.MapHealthChecks("/health");
 app.MapControllers();
 

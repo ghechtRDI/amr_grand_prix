@@ -5,7 +5,7 @@
 
 import { Link } from 'react-router-dom';
 
-const LAST_UPDATED = 'November 25, 2026';
+const LAST_UPDATED = 'December 24, 2026';
 
 function Section({ title, children }) {
   return (
@@ -84,6 +84,17 @@ export default function Privacy() {
               opt-out browser add-on
             </a>{' '}
             or a content blocker.
+          </p>
+        </Section>
+
+        <Section title="Ask About Results">
+          <p>
+            When you&apos;re signed in, you can ask questions about results in plain English. Your question, and
+            the public race results and Grand Prix standings used to answer it, are sent to Anthropic, whose AI
+            model writes the answer. If your account is linked to a runner, that runner&apos;s name is sent too, so
+            you can ask about your own results. Your email address, date of birth, and other account details
+            are not sent. We keep a log of the
+            questions asked, without who asked them, to improve the feature.
           </p>
         </Section>
 

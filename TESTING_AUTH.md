@@ -18,7 +18,7 @@ docker-compose up -d mailhog
 
 # Terminal 2 - Run API
 cd AmrGrandPrix.API
-dotnet ef database update  # Apply migrations (first time only)
+dotnet ef database update --context ApplicationDbContext  # Apply migrations (first time only)
 dotnet run
 
 # Terminal 3 - Run Frontend
@@ -188,7 +188,7 @@ The following endpoints should be available:
 
 **Solutions**:
 1. Check PostgreSQL is running: `docker ps`
-2. Apply migrations: `cd AmrGrandPrix.API && dotnet ef database update`
+2. Apply migrations: `cd AmrGrandPrix.API && dotnet ef database update --context ApplicationDbContext`
 3. Check connection string in `appsettings.json`
 
 ### Email not being sent

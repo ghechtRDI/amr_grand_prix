@@ -28,7 +28,10 @@ public class AnthropicLlmProvider : ILlmProvider
         - If only an age group/range is given (e.g. "30-39", "40-49", "U17", "80+"), do NOT
           guess a specific age — leave "age" null and put the group in "age_category", normalized
           to one of: "17 and Under", "18-29", "30-39", "40-49", "50-59", "60-69", "70-79", "80-89"
-          (e.g. "U17" and "17 and Under" → "17 and Under"; "80+" → "80-89").
+          (e.g. "U17", "6-11", and "15-17" → "17 and Under"; "80+" → "80-89").
+        - Text pulled from a PDF sometimes drops a row's age group onto a line of its own just above
+          that row (two of them, left then right, when men and women are printed side by side). When
+          the next row is missing its age group, that value belongs to it.
         - If neither an age nor an age group is present, leave both "age" and "age_category" null.
         - status must be one of: Finished, DNF, DNS, DQ. Default to "Finished".
         - Preserve time strings exactly (e.g. "1:23:45", "23:45"). Use null for DNF/DNS/DQ rows.
@@ -50,6 +53,8 @@ public class AnthropicLlmProvider : ILlmProvider
           identifying which race/course it belongs to, and use the SAME label on every section
           (regardless of gender) that belongs to that race. If the document describes only one race
           (even if split into Male/Female sections), leave "course" null on every section.
+        - Return the results by calling extract_results exactly once, with every runner in the file in
+          that one call. Files can have hundreds of runners: include all of them, never a sample.
         """;
 
     private static readonly object ToolSchema = new
@@ -114,10 +119,9 @@ public class AnthropicLlmProvider : ILlmProvider
         var body = new
         {
             model = _settings.Model,
-            // Claude Haiku 4.5's output cap. Large results files (e.g. Mount Marathon's ~900+
-            // finishers with per-leg splits) need most of this to avoid truncated/invalid JSON.
-            max_tokens = 64000,
-            temperature = 0,
+            // Claude Haiku 5.5's output cap. Large results files (e.g. Mount Marathon's ~900+
+            // finishers with per-leg splits) need most of it: thinking counts toward it too.
+            max_tokens = 128000,
             // Required at this max_tokens: a non-streaming call whose estimated generation time
             // exceeds Anthropic's ~10-minute threshold is rejected outright, and even when it
             // isn't, an idle non-streaming connection (no bytes until the full response is ready)
@@ -134,7 +138,11 @@ public class AnthropicLlmProvider : ILlmProvider
                     input_schema = ToolSchema
                 }
             },
-            tool_choice = new { type = "tool", name = "extract_results" },
+            // Never force the tool ("tool"/"any"): that skips Claude Haiku 5.5's thinking, and without
+            // it the model returned 1 of 949 rows for one Mount Marathon file, and misread times.
+            // Sampling parameters (temperature etc.) are rejected by this model.
+            tool_choice = new { type = "auto" },
+            output_config = new { effort = "low" },
             messages = new[]
             {
                 new { role = "user", content = userContent }
@@ -224,6 +232,9 @@ public class AnthropicLlmProvider : ILlmProvider
                 }
             }
         }
+
+        if (stopReason == "refusal")
+            throw new InvalidOperationException("The AI model declined to read this file. Try again, or upload it in another format.");
 
         if (stopReason == "max_tokens")
             _logger.LogWarning("Anthropic hit max_tokens limit for {FileName} — output may be truncated", fileName);
