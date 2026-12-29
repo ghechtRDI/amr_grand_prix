@@ -857,6 +857,91 @@ public class ResultsControllerTests : IDisposable
         new() { Name = name, Age = 30, Gender = gender, Place = place, TimeString = time,
                 Status = ResultStatus.Finished, IsCourseRecord = courseRecord };
 
+    private static ResultRow WithSplits(ResultRow row, params (string Label, string? Time)[] splits)
+    {
+        row.Splits = splits.Select(s => new ResultRowSplit { Label = s.Label, TimeString = s.Time }).ToList();
+        return row;
+    }
+
+    private Task<List<RaceVariantSplit>> CourseSplitsAsync(Race race) =>
+        _context.RaceVariantSplits.Where(s => s.RaceVariantId == race.RaceVariantId).OrderBy(s => s.DisplayOrder).ToListAsync();
+
+    [Fact]
+    public async Task SaveResults_WithSplits_SavesTimesAndReusesTheCoursesSplits()
+    {
+        var (race, batch) = await SeedGrandPrixRaceWithPendingBatchAsync();
+        _context.RaceVariantSplits.AddRange(
+            new RaceVariantSplit { RaceVariantSplitId = Guid.NewGuid(), RaceVariantId = race.RaceVariantId, Name = "Up", Kind = SplitKind.Elapsed, DisplayOrder = 0 },
+            new RaceVariantSplit { RaceVariantSplitId = Guid.NewGuid(), RaceVariantId = race.RaceVariantId, Name = "Down", Kind = SplitKind.Segment, DisplayOrder = 1 });
+        await _context.SaveChangesAsync();
+        var dnf = Row("Dee Enneff", Gender.Female, 0, "");
+        dnf.Status = ResultStatus.DNF;
+
+        var result = await _controller.SaveResults(new SaveResultsRequest
+        {
+            RaceId = race.RaceId,
+            UploadBatchId = batch.UploadBatchId,
+            Results =
+            [
+                WithSplits(Row("Ann Up", Gender.Female, 1, "0:43:08"), ("Mid Mt.", "17:22"), ("Top Time", "31:31"), ("Down", "11:38"), ("Ignored", "1:00")),
+                WithSplits(Row("Bea Blank", Gender.Female, 2, "0:47:21"), ("Mid Mt.", null), ("Top Time", "35:32"), ("Down", "11:49")),
+                WithSplits(dnf, ("Mid Mt.", "20:00"), ("Top Time", null), ("Down", null)),
+                Row("No Splits", Gender.Male, 3, "0:50:00")
+            ],
+            SplitColumns =
+            [
+                new() { Label = "Mid Mt.", Name = "Mid-mountain", Kind = SplitKind.Elapsed },
+                new() { Label = "Top Time", Name = "Up", Kind = SplitKind.Elapsed },
+                new() { Label = "Down", Name = "Down", Kind = SplitKind.Segment },
+                new() { Label = "Nobody Timed", Name = "Nobody Timed", Kind = SplitKind.Elapsed }
+            ]
+        });
+
+        var response = result.Result.Should().BeOfType<OkObjectResult>().Subject.Value.Should().BeOfType<SaveResultsResponse>().Subject;
+        response.ResultsWithSplits.Should().Be(3);
+
+        var courseSplits = await CourseSplitsAsync(race);
+        courseSplits.Select(s => s.Name).Should().Equal("Mid-mountain", "Up", "Down");
+        courseSplits.Select(s => string.Join(",", s.Aliases)).Should().Equal("Mid Mt.", "Top Time", "");
+
+        var saved = (await _context.RaceResultSplits.Include(s => s.Split).Include(s => s.Result.Runner).ToListAsync())
+            .Select(s => (s.Result.Runner.FirstName, s.Split.Name, s.Time));
+        saved.Should().BeEquivalentTo(new[]
+        {
+            ("Ann", "Mid-mountain", new TimeSpan(0, 17, 22)), ("Ann", "Up", new TimeSpan(0, 31, 31)), ("Ann", "Down", new TimeSpan(0, 11, 38)),
+            ("Bea", "Up", new TimeSpan(0, 35, 32)), ("Bea", "Down", new TimeSpan(0, 11, 49)),
+            ("Dee", "Mid-mountain", new TimeSpan(0, 20, 0))
+        });
+
+        var listed = (await _controller.GetRaceResults(race.RaceId)).Result.Should().BeOfType<OkObjectResult>().Subject.Value
+            .Should().BeAssignableTo<List<RaceResultDto>>().Subject;
+        listed.Single(r => r.RunnerName == "Ann Up").Splits.Select(x => (x.Name, x.Kind)).Should().Equal(
+            ("Mid-mountain", SplitKind.Elapsed), ("Up", SplitKind.Elapsed), ("Down", SplitKind.Segment));
+        listed.Single(r => r.RunnerName == "No Splits").Splits.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("19:82", "Up", "*isn't a valid Up time for Ann Up*")]
+    [InlineData("31:31", "", "*needs a name*")]
+    [InlineData("31:31", "Mid", "*Give them different names*")]
+    public async Task SaveResults_BadSplits_ReturnsBadRequestAndSavesNothing(string upTime, string upName, string message)
+    {
+        var (race, batch) = await SeedGrandPrixRaceWithPendingBatchAsync();
+
+        var result = await _controller.SaveResults(new SaveResultsRequest
+        {
+            RaceId = race.RaceId,
+            UploadBatchId = batch.UploadBatchId,
+            Results = [WithSplits(Row("Ann Up", Gender.Female, 1, "0:43:08"), ("Mid", "17:22"), ("Up", upTime))],
+            SplitColumns = [new() { Label = "Mid", Name = "Mid" }, new() { Label = "Up", Name = upName }]
+        });
+
+        var body = result.Result.Should().BeOfType<BadRequestObjectResult>().Subject.Value!;
+        body.GetType().GetProperty("message")!.GetValue(body).Should().BeOfType<string>().Which.Should().Match(message);
+        (await _context.RaceResults.AnyAsync()).Should().BeFalse();
+        (await _context.RaceVariantSplits.AnyAsync()).Should().BeFalse();
+    }
+
     [Fact]
     public async Task SaveResults_RunnerAlreadyInRace_IsSkippedAndPointsNotDoubled()
     {
@@ -1190,6 +1275,30 @@ public class ResultsControllerTests : IDisposable
         var standing = await _context.GrandPrixStandings
             .FirstOrDefaultAsync(s => s.Year == race.Year && s.RunnerId == survivingRunner.RunnerId && s.Division == Division.OpenMale);
         standing.Should().NotBeNull("standings should be rebuilt from the recalculated points");
+    }
+
+    [Fact]
+    public async Task SplitsOnlyBatch_CannotSaveResults_AndCanBeDeletedInAFinalizedYear()
+    {
+        var (race, batch) = await SeedGrandPrixRaceWithPendingBatchAsync();
+        batch.SplitsOnly = true;
+        batch.RawLlmJson = "{}";
+        _context.GrandPrixSeasons.Add(new GrandPrixSeason { Year = race.Year, IsFinalized = true });
+        await _context.SaveChangesAsync();
+
+        (await _controller.ResumeBatch(batch.UploadBatchId)).Result.Should().BeOfType<BadRequestObjectResult>();
+        (await StatusOf(_controller, batch.UploadBatchId)).Should().BeEquivalentTo(new { State = ExtractionState.Ready, Result = (object?)null });
+        (await _controller.GetBatches(2026)).Result.Should().BeOfType<OkObjectResult>().Subject.Value
+            .Should().BeAssignableTo<List<UploadBatchDto>>().Which.Single().SplitsOnly.Should().BeTrue();
+        (await _controller.DeleteUploadBatch(batch.UploadBatchId)).Should().BeOfType<NoContentResult>();
+
+        race.IsGrandPrixRace = false;
+        var other = new UploadBatch { UploadBatchId = Guid.NewGuid(), RaceId = race.RaceId, FileName = "x", Status = UploadStatus.Pending, SplitsOnly = true };
+        _context.UploadBatches.Add(other);
+        await _context.SaveChangesAsync();
+        (await _controller.SaveResults(new SaveResultsRequest { RaceId = race.RaceId, UploadBatchId = other.UploadBatchId, Results = [Row("A B", Gender.Male, 1, "1:00:00")] }))
+            .Result.Should().BeOfType<BadRequestObjectResult>();
+        (await _context.RaceResults.AnyAsync()).Should().BeFalse();
     }
 
     [Fact]

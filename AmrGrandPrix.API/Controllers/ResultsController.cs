@@ -203,7 +203,7 @@ public class ResultsController : ControllerBase
         // Cheap lookup first - this is polled every couple of seconds while extracting.
         var state = await _context.UploadBatches
             .Where(b => b.UploadBatchId == batchId)
-            .Select(b => new { b.Status, b.ExpectedRows, b.ExtractionError })
+            .Select(b => new { b.Status, b.ExpectedRows, b.ExtractionError, b.SplitsOnly })
             .FirstOrDefaultAsync();
         if (state == null)
             return NotFound($"Upload batch {batchId} not found");
@@ -221,6 +221,11 @@ public class ResultsController : ControllerBase
             case UploadStatus.Failed:
                 response.State = ExtractionState.Failed;
                 response.Error = state.ExtractionError;
+                return Ok(response);
+
+            // Reviewed against the race's results instead: see SplitImportsController
+            case UploadStatus.Pending when state.SplitsOnly:
+                response.State = ExtractionState.Ready;
                 return Ok(response);
 
             case UploadStatus.Pending:
@@ -272,6 +277,8 @@ public class ResultsController : ControllerBase
                 uploadBatch = await _context.UploadBatches.FindAsync(request.UploadBatchId.Value);
                 if (uploadBatch == null)
                     return NotFound($"Upload batch {request.UploadBatchId} not found");
+                if (uploadBatch.SplitsOnly)
+                    return BadRequest(new { message = "This upload only adds split times to existing results" });
 
                 // The batch was created against the race picked in Step 1, but its rows may have
                 // been routed to another variant's race during review.
@@ -308,6 +315,11 @@ public class ResultsController : ControllerBase
             {
                 return BadRequest("Either UploadBatchId or SourceUploadBatchId is required");
             }
+
+            var (splitsByLabel, splitError) = await SplitColumnResolver.ResolveAsync(
+                _context, race.RaceVariantId, request.Results, request.SplitColumns);
+            if (splitError != null)
+                return BadRequest(new { message = splitError });
 
             var resultIds  = new List<Guid>();
             var newResults = new List<RaceResult>();
@@ -454,6 +466,18 @@ public class ResultsController : ControllerBase
                     UploadedBy   = user?.Id ?? "system",
                     UploadBatchId = uploadBatch.UploadBatchId
                 };
+                foreach (var split in resultRow.Splits)
+                {
+                    if (splitsByLabel.TryGetValue(split.Label, out var courseSplit) &&
+                        SplitRules.ParseTime(split.TimeString) is { } splitTime)
+                        raceResult.Splits.Add(new RaceResultSplit
+                        {
+                            RaceResultSplitId  = Guid.NewGuid(),
+                            ResultId           = raceResult.ResultId,
+                            RaceVariantSplitId = courseSplit.RaceVariantSplitId,
+                            Time               = splitTime
+                        });
+                }
                 _context.RaceResults.Add(raceResult);
                 resultIds.Add(raceResult.ResultId);
                 newResults.Add(raceResult);
@@ -505,6 +529,7 @@ public class ResultsController : ControllerBase
                 RaceId           = request.RaceId,
                 ResultsSaved     = resultIds.Count,
                 NewRunnersCreated = newRunners,
+                ResultsWithSplits = newResults.Count(r => r.Splits.Count > 0),
                 ResultIds        = resultIds,
                 SkippedResults   = skipped,
                 Message          = $"Successfully saved {resultIds.Count} results" +
@@ -568,7 +593,14 @@ public class ResultsController : ControllerBase
                 Status           = r.Status,
                 Notes            = r.Notes,
                 IsNewRecord      = r.IsNewRecord,
-                CreatedAt        = r.CreatedAt
+                CreatedAt        = r.CreatedAt,
+                Splits           = r.Splits
+                    .OrderBy(x => x.Split.DisplayOrder)
+                    .Select(x => new ResultSplitDto
+                    {
+                        Name = x.Split.Name, Kind = x.Split.Kind, Order = x.Split.DisplayOrder, Time = x.Time
+                    })
+                    .ToList()
             })
             .ToListAsync();
 
@@ -708,6 +740,8 @@ public class ResultsController : ControllerBase
 
         if (uploadBatch.Status != UploadStatus.Pending)
             return BadRequest($"Only pending uploads can be resumed (batch is {uploadBatch.Status})");
+        if (uploadBatch.SplitsOnly)
+            return BadRequest("This upload only adds split times to existing results");
 
         if (string.IsNullOrEmpty(uploadBatch.RawLlmJson))
             return BadRequest("This upload batch has no stored extraction data to resume from");
@@ -812,9 +846,22 @@ public class ResultsController : ControllerBase
                 UploadedAt      = b.UploadedAt,
                 Status          = b.Status,
                 ExtractionError = b.ExtractionError,
-                ReviewDraftSavedAt = b.ReviewDraftJson != null ? b.ReviewDraftSavedAt : null
+                ReviewDraftSavedAt = b.ReviewDraftJson != null ? b.ReviewDraftSavedAt : null,
+                SplitsOnly      = b.SplitsOnly,
+                ResultsWithSplits = b.Results.Count(r => r.Splits.Any()),
+                StoredText      = b.ExtractedText == null ? StoredFileText.None
+                    : b.FileType == FileType.PDF && !b.ExtractedText.Contains(StoredText.ColumnGap) ? StoredFileText.WithoutColumns
+                    : StoredFileText.Good
             })
             .ToListAsync();
+
+        // An upload covering several races keeps its text on one race's batch
+        foreach (var file in batches.GroupBy(b => (b.RaceSeriesId, b.RaceDate.Year, b.FileName)))
+        {
+            var best = file.Max(b => b.StoredText);
+            foreach (var batch in file)
+                batch.StoredText = best;
+        }
 
         return Ok(batches);
     }
@@ -834,7 +881,8 @@ public class ResultsController : ControllerBase
 
             if (uploadBatch == null)
                 return NotFound($"Upload batch {batchId} not found");
-            if (uploadBatch.Race != null && await RejectIfSeasonFinalizedAsync(uploadBatch.Race) is { } finalized)
+            // An "add splits" batch has no results of its own, so nothing to lock or recalculate
+            if (uploadBatch is { SplitsOnly: false, Race: not null } && await RejectIfSeasonFinalizedAsync(uploadBatch.Race) is { } finalized)
                 return finalized;
 
             var results = await _context.RaceResults
@@ -849,7 +897,7 @@ public class ResultsController : ControllerBase
             // for this race (a race can have results from more than one upload batch, e.g.
             // corrections or course-variant splits), not just this batch's own results.
             // A pending multi-variant batch has no race (or results) yet - nothing to recompute.
-            if (uploadBatch.RaceId is { } raceId)
+            if (uploadBatch.RaceId is { } raceId && !uploadBatch.SplitsOnly)
             {
                 await CalculateGenderPlacesAsync(raceId);
                 await _grandPrixCalculationService.RecalculateAfterResultsChangeAsync(raceId);

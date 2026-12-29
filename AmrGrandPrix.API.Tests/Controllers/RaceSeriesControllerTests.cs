@@ -88,6 +88,51 @@ public class RaceSeriesControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task MergeVariant_KeepsSplitTimes_FoldingSplitsBothCoursesHave()
+    {
+        var target = TestData.Variant("Mount Marathon", "Adult");
+        var source = TestData.AddVariant(target.RaceSeries, "Adults");
+        AddRace(target, 2025);
+        var race = AddRace(source, 2026);
+        static RaceVariantSplit Split(RaceVariant variant, string name, SplitKind kind)
+        {
+            var split = new RaceVariantSplit { RaceVariantSplitId = Guid.NewGuid(), Name = name, Kind = kind };
+            variant.Splits.Add(split);
+            return split;
+        }
+        var up = Split(target, "Up", SplitKind.Elapsed);
+        up.Aliases = ["Top Time"];
+        Split(target, "Down", SplitKind.Elapsed);
+        var top = Split(source, "Top Time", SplitKind.Elapsed);
+        var down = Split(source, "Down", SplitKind.Segment); // same name, but a different kind of time
+        _context.RaceResults.Add(new RaceResult
+        {
+            ResultId = Guid.NewGuid(), Race = race, Gender = Gender.Male,
+            Runner = new Runner { RunnerId = Guid.NewGuid(), FirstName = "A", LastName = "B" },
+            UploadBatch = new UploadBatch { UploadBatchId = Guid.NewGuid(), Race = race, FileName = "f.pdf" },
+            Splits =
+            [
+                new() { RaceResultSplitId = Guid.NewGuid(), Split = top, Time = TimeSpan.FromMinutes(31) },
+                new() { RaceResultSplitId = Guid.NewGuid(), Split = down, Time = TimeSpan.FromMinutes(11) }
+            ]
+        });
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var result = await _controller.MergeVariant(source.RaceVariantId, target.RaceVariantId);
+
+        result.Should().BeOfType<OkObjectResult>();
+        _context.ChangeTracker.Clear();
+        (await _context.RaceVariantSplits.ToListAsync()).Should().HaveCount(3)
+            .And.OnlyContain(s => s.RaceVariantId == target.RaceVariantId);
+        (await _context.RaceResultSplits.Select(s => new { s.RaceVariantSplitId, s.Time.TotalMinutes }).ToListAsync())
+            .Should().BeEquivalentTo(new[]
+            {
+                new { up.RaceVariantSplitId, TotalMinutes = 31.0 }, new { down.RaceVariantSplitId, TotalMinutes = 11.0 }
+            });
+    }
+
+    [Fact]
     public async Task MergeVariant_BothHaveRaceInSameYear_ReturnsBadRequestAndChangesNothing()
     {
         var dome = TestData.Variant("Knoya", "Dome");

@@ -367,6 +367,31 @@ namespace AmrGrandPrix.API.Migrations
                     b.ToTable("RaceResults");
                 });
 
+            modelBuilder.Entity("AmrGrandPrix.API.Models.RaceResultSplit", b =>
+                {
+                    b.Property<Guid>("RaceResultSplitId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RaceVariantSplitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ResultId")
+                        .HasColumnType("uuid");
+
+                    b.Property<TimeSpan>("Time")
+                        .HasColumnType("interval");
+
+                    b.HasKey("RaceResultSplitId");
+
+                    b.HasIndex("RaceVariantSplitId");
+
+                    b.HasIndex("ResultId", "RaceVariantSplitId")
+                        .IsUnique();
+
+                    b.ToTable("RaceResultSplits");
+                });
+
             modelBuilder.Entity("AmrGrandPrix.API.Models.RaceSeries", b =>
                 {
                     b.Property<Guid>("RaceSeriesId")
@@ -450,6 +475,38 @@ namespace AmrGrandPrix.API.Migrations
                         .IsUnique();
 
                     b.ToTable("RaceVariants");
+                });
+
+            modelBuilder.Entity("AmrGrandPrix.API.Models.RaceVariantSplit", b =>
+                {
+                    b.Property<Guid>("RaceVariantSplitId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<List<string>>("Aliases")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("RaceVariantId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("RaceVariantSplitId");
+
+                    b.HasIndex("RaceVariantId", "Name", "Kind")
+                        .IsUnique();
+
+                    b.ToTable("RaceVariantSplits");
                 });
 
             modelBuilder.Entity("AmrGrandPrix.API.Models.ResultReport", b =>
@@ -696,6 +753,9 @@ namespace AmrGrandPrix.API.Migrations
                     b.Property<DateTime?>("ReviewDraftSavedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("SplitsOnly")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
@@ -937,6 +997,25 @@ namespace AmrGrandPrix.API.Migrations
                     b.Navigation("UploadBatch");
                 });
 
+            modelBuilder.Entity("AmrGrandPrix.API.Models.RaceResultSplit", b =>
+                {
+                    b.HasOne("AmrGrandPrix.API.Models.RaceVariantSplit", "Split")
+                        .WithMany("ResultSplits")
+                        .HasForeignKey("RaceVariantSplitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AmrGrandPrix.API.Models.RaceResult", "Result")
+                        .WithMany("Splits")
+                        .HasForeignKey("ResultId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Result");
+
+                    b.Navigation("Split");
+                });
+
             modelBuilder.Entity("AmrGrandPrix.API.Models.RaceVariant", b =>
                 {
                     b.HasOne("AmrGrandPrix.API.Models.RaceSeries", "RaceSeries")
@@ -946,6 +1025,17 @@ namespace AmrGrandPrix.API.Migrations
                         .IsRequired();
 
                     b.Navigation("RaceSeries");
+                });
+
+            modelBuilder.Entity("AmrGrandPrix.API.Models.RaceVariantSplit", b =>
+                {
+                    b.HasOne("AmrGrandPrix.API.Models.RaceVariant", "RaceVariant")
+                        .WithMany("Splits")
+                        .HasForeignKey("RaceVariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("RaceVariant");
                 });
 
             modelBuilder.Entity("AmrGrandPrix.API.Models.ResultReport", b =>
@@ -1074,6 +1164,8 @@ namespace AmrGrandPrix.API.Migrations
             modelBuilder.Entity("AmrGrandPrix.API.Models.RaceResult", b =>
                 {
                     b.Navigation("GrandPrixPoints");
+
+                    b.Navigation("Splits");
                 });
 
             modelBuilder.Entity("AmrGrandPrix.API.Models.RaceSeries", b =>
@@ -1084,6 +1176,13 @@ namespace AmrGrandPrix.API.Migrations
             modelBuilder.Entity("AmrGrandPrix.API.Models.RaceVariant", b =>
                 {
                     b.Navigation("Races");
+
+                    b.Navigation("Splits");
+                });
+
+            modelBuilder.Entity("AmrGrandPrix.API.Models.RaceVariantSplit", b =>
+                {
+                    b.Navigation("ResultSplits");
                 });
 
             modelBuilder.Entity("AmrGrandPrix.API.Models.Runner", b =>

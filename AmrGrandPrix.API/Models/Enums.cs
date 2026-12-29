@@ -15,6 +15,14 @@ public enum ResultStatus
     DQ    // Disqualified
 }
 
+public enum SplitKind
+{
+    /// <summary>Clock time from the start to the checkpoint (e.g. time at the summit).</summary>
+    Elapsed,
+    /// <summary>Duration of one leg on its own (e.g. the descent).</summary>
+    Segment
+}
+
 public enum Division
 {
     OpenMale,

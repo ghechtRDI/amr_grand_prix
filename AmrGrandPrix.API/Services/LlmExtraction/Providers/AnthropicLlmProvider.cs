@@ -12,6 +12,9 @@ public class AnthropicLlmProvider : ILlmProvider
     private readonly AnthropicLlmSettings _settings;
     private readonly ILogger<AnthropicLlmProvider> _logger;
 
+    private const int MaxParallelParts = 4;
+    private const int MaxAttempts = 4;
+
     private static readonly JsonSerializerOptions _jsonOpts = new() { WriteIndented = false };
 
     private const string SystemPrompt = """
@@ -41,7 +44,31 @@ public class AnthropicLlmProvider : ILlmProvider
           fabricated ":00" seconds or shifting digits. Only output three fields (H:MM:SS) when the
           source itself clearly shows three fields. If your reading of a time would imply a finish
           over ~10 hours, re-check the source text for a simpler MM:SS reading before outputting it.
-        - If a field is absent from the source data set it to null.
+        - Every row needs its place, name, time_string and status, on every page: place and
+          time_string are null only when the file prints none for that runner.
+        - If any other field is absent from the source data, leave it out of the row entirely (don't write
+          nulls). Do the same for a row's gender when it's the section's. Files can have a thousand
+          rows, so keep each one short; don't put bib numbers, cities, or ranks in notes.
+        - Split times: some files also list times for parts of the course (e.g. "Mid Mt.", "Up",
+          "Top Time", "Down", "Descent Time", "Lap 1"). List those columns once in section.splits,
+          left to right, with the heading as printed (joined if it wraps over several lines, and
+          without "Rank"). kind is "elapsed" when the time counts from the start of the race to
+          that point, or "segment" when it is the duration of one leg only. Check with the
+          arithmetic: with Up 31:31, Down 11:38 and a finish of 43:08, Up is elapsed and Down is a
+          segment. Leave section.splits empty if there are no such columns. The finish time,
+          ranks, places gained or lost, pace, and time behind the leader are not splits.
+        - Each row's splits array has exactly one entry per section.splits column, in that order,
+          copied exactly as printed, with null where the runner has no time. In PDF text the columns
+          line up under their headings, so a missed split shows as a gap: use null for it, and never
+          move a later time into it. Rows with a time for every column need no checking. DNF rows
+          often have the splits the runner reached: include them. Omit splits from rows if the
+          section has none.
+        - When the same results are printed twice, still output each runner once, but use what either
+          view gives: the exact age if one view has it and the other only an age group, and the split
+          times if only one view has them.
+        - time_string is always the finish time exactly as printed. Never calculate it from the splits,
+          add hours to it, or join it with the place number printed next to it ("1 52:49" is place 1
+          with a finish of "52:49", not "1:52:49").
         - Annotations on times (*, #, CR, WR, etc.) belong in the notes field, not time_string.
         - Do not invent data. If something is unclear, use null.
         - Many PDFs print results twice: once in a "Gender Results" view and again in an "Age Group
@@ -54,7 +81,9 @@ public class AnthropicLlmProvider : ILlmProvider
           (regardless of gender) that belongs to that race. If the document describes only one race
           (even if split into Male/Female sections), leave "course" null on every section.
         - Return the results by calling extract_results exactly once, with every runner in the file in
-          that one call. Files can have hundreds of runners: include all of them, never a sample.
+          that one call. Files can have a thousand runners: include all of them, never a sample.
+          Before you finish, make sure every race in the file is there: women as well as men, junior
+          or boys' and girls' races, nonbinary, and the DNFs at the end of each list.
         """;
 
     private static readonly object ToolSchema = new
@@ -74,6 +103,22 @@ public class AnthropicLlmProvider : ILlmProvider
                         name    = new { type = new[] { "string", "null" }, description = "Section header text, or null" },
                         gender  = new { type = new[] { "string", "null" }, @enum = new[] { "Male", "Female", null! }, description = "Gender inferred from section name" },
                         course  = new { type = new[] { "string", "null" }, description = "Short label identifying which distinct race/course/event this section belongs to, shared across sections of the same race; null if the document describes only one race" },
+                        // Before rows, so the model settles the columns before writing each row's values
+                        splits  = new
+                        {
+                            type = "array",
+                            description = "The section's split-time columns in file order; empty if it has none",
+                            items = new
+                            {
+                                type = "object",
+                                properties = new
+                                {
+                                    label = new { type = "string", description = "Column heading as printed" },
+                                    kind  = new { type = "string", @enum = new[] { "elapsed", "segment" } }
+                                },
+                                required = new[] { "label", "kind" }
+                            }
+                        },
                         rows = new
                         {
                             type = "array",
@@ -89,13 +134,14 @@ public class AnthropicLlmProvider : ILlmProvider
                                     gender      = new { type = new[] { "string", "null" }, @enum = new[] { "Male", "Female", "Nonbinary", null! } },
                                     time_string = new { type = new[] { "string", "null" } },
                                     status      = new { type = "string", @enum = new[] { "Finished", "DNF", "DNS", "DQ" } },
-                                    notes       = new { type = new[] { "string", "null" } }
+                                    notes       = new { type = new[] { "string", "null" } },
+                                    splits      = new { type = "array", items = new { type = new[] { "string", "null" } }, description = "One time per section.splits column, in the same order; null where blank" }
                                 },
-                                required = new[] { "name", "status" }
+                                required = new[] { "place", "name", "time_string", "status" }
                             }
                         }
                     },
-                    required = new[] { "rows" }
+                    required = new[] { "splits", "rows" }
                 }
             }
         },
@@ -114,13 +160,62 @@ public class AnthropicLlmProvider : ILlmProvider
 
     public async Task<LlmProviderResult> ExtractAsync(string text, string fileName, IReadOnlyList<string>? knownVariants = null, bool onlyTheseVariants = false, Action<int>? onRowsExtracted = null, CancellationToken ct = default)
     {
+        (text, var parts) = ExtractionParts.Split(text);
         var userContent = $"{KnownVariantsHint.BuildPrefix(knownVariants, onlyTheseVariants)}filename: {fileName}\n---\n{text}";
+        if (parts.Count == 0)
+            return await CallAsync(userContent, fileName, onRowsExtracted, ct);
 
+        _logger.LogInformation("Reading {FileName} in {Parts} parts", fileName, parts.Count);
+        var results = await ReadPartsAsync(parts, 0);
+        var merged = ExtractionParts.Merge(results.Select(r => r.Json));
+
+        // Once only: pages still missing after this show up as place gaps in the review step
+        var skipped = ExtractionParts.SkippedPages(text, merged);
+        if (skipped.Count > 0)
+        {
+            _logger.LogWarning("Re-reading pages of {FileName} the model skipped: {Pages}", fileName, string.Join(", ", skipped));
+            results.AddRange(await ReadPartsAsync(skipped, ExtractedRowCount(merged)));
+            merged = ExtractionParts.Merge(results.Select(r => r.Json));
+        }
+
+        return new LlmProviderResult(merged, results[0].Model,
+            results.Sum(r => r.InputTokens), results.Sum(r => r.OutputTokens));
+
+        static int ExtractedRowCount(string json) => JsonDocument.Parse(json).RootElement.GetProperty("sections")
+            .EnumerateArray().Sum(s => s.GetProperty("rows").GetArrayLength());
+
+        async Task<List<LlmProviderResult>> ReadPartsAsync(List<(int First, int Last)> ranges, int rowsSoFar)
+        {
+            var read = new LlmProviderResult[ranges.Count];
+            var rowsByPart = new int[ranges.Count];
+            var progressLock = new Lock();
+            // Stops at the first part that fails, cancelling the rest: a file with a part missing isn't usable
+            await Parallel.ForAsync(0, ranges.Count,
+                new ParallelOptions { MaxDegreeOfParallelism = MaxParallelParts, CancellationToken = ct },
+                async (i, partCt) =>
+                {
+                    Action<int>? onPartRows = onRowsExtracted == null ? null : rows =>
+                    {
+                        lock (progressLock)
+                        {
+                            rowsByPart[i] = rows;
+                            onRowsExtracted(rowsSoFar + rowsByPart.Sum());
+                        }
+                    };
+                    read[i] = await CallAsync(userContent + ExtractionParts.Instruction(ranges[i]), fileName, onPartRows, partCt);
+                });
+            return [.. read];
+        }
+    }
+
+    /// <summary>One Messages API call, returning the extract_results input it produced.</summary>
+    private async Task<LlmProviderResult> CallAsync(string userContent, string fileName, Action<int>? onRowsExtracted, CancellationToken ct)
+    {
         var body = new
         {
             model = _settings.Model,
-            // Claude Haiku 5.5's output cap. Large results files (e.g. Mount Marathon's ~900+
-            // finishers with per-leg splits) need most of it: thinking counts toward it too.
+            // Claude Haiku 5.5's output cap. Thinking counts toward it and can take most of it, which
+            // is why large files are read in parts (see ExtractionParts).
             max_tokens = 128000,
             // Required at this max_tokens: a non-streaming call whose estimated generation time
             // exceeds Anthropic's ~10-minute threshold is rejected outright, and even when it
@@ -135,7 +230,10 @@ public class AnthropicLlmProvider : ILlmProvider
                 {
                     name        = "extract_results",
                     description = "Extract race results into a structured JSON format",
-                    input_schema = ToolSchema
+                    input_schema = ToolSchema,
+                    // Otherwise the API holds the input back until "sections" (all of it) is complete:
+                    // the row count can't move, and hitting max_tokens returns no rows at all
+                    eager_input_streaming = true
                 }
             },
             // Never force the tool ("tool"/"any"): that skips Claude Haiku 5.5's thinking, and without
@@ -150,16 +248,9 @@ public class AnthropicLlmProvider : ILlmProvider
         };
 
         var json = JsonSerializer.Serialize(body, _jsonOpts);
-        using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages")
-        {
-            Content = new StringContent(json, Encoding.UTF8, "application/json")
-        };
-        req.Headers.Add("x-api-key", _settings.ApiKey);
-        req.Headers.Add("anthropic-version", "2023-06-01");
-
         _logger.LogInformation("Calling Anthropic {Model} for {FileName}", _settings.Model, fileName);
 
-        using var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var res = await SendAsync(json, ct);
 
         if (!res.IsSuccessStatusCode)
         {
@@ -216,8 +307,8 @@ public class AnthropicLlmProvider : ILlmProvider
                             && toolInputByIndex.TryGetValue(deltaIndex, out var builder))
                         {
                             builder.Append(delta["partial_json"]?.GetValue<string>());
-                            if (onRowsExtracted != null && deltaIndex == toolBlockIndex && rowCounter.Advance(builder))
-                                onRowsExtracted(rowCounter.Count);
+                            if (deltaIndex == toolBlockIndex && rowCounter.Advance(builder))
+                                onRowsExtracted?.Invoke(rowCounter.Count);
                         }
                         break;
 
@@ -237,7 +328,12 @@ public class AnthropicLlmProvider : ILlmProvider
             throw new InvalidOperationException("The AI model declined to read this file. Try again, or upload it in another format.");
 
         if (stopReason == "max_tokens")
-            _logger.LogWarning("Anthropic hit max_tokens limit for {FileName} — output may be truncated", fileName);
+        {
+            _logger.LogError("Anthropic hit max_tokens limit for {FileName} after {Rows} rows", fileName, rowCounter.Count);
+            throw new InvalidOperationException(
+                $"The AI ran out of room after {rowCounter.Count} results, so the file wasn't fully read. " +
+                "Try again, or split the file into parts (e.g. men's and women's results) and upload each one.");
+        }
 
         if (toolBlockIndex < 0 || !toolInputByIndex.TryGetValue(toolBlockIndex, out var toolInput))
             throw new InvalidOperationException("Anthropic response contained no tool_use block");
@@ -247,5 +343,28 @@ public class AnthropicLlmProvider : ILlmProvider
         _logger.LogInformation("Anthropic extraction complete. Tokens: {In}in / {Out}out", inputTokens, outputTokens);
 
         return new LlmProviderResult(resultJson, model, inputTokens, outputTokens);
+    }
+
+    /// <summary>Post a request, waiting and retrying when rate limited or overloaded.</summary>
+    private async Task<HttpResponseMessage> SendAsync(string json, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages")
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("x-api-key", _settings.ApiKey);
+            req.Headers.Add("anthropic-version", "2023-06-01");
+
+            var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)res.StatusCode is not (429 or 529) || attempt == MaxAttempts)
+                return res;
+
+            var wait = res.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(10 * attempt);
+            _logger.LogWarning("Anthropic returned {Status}; retrying in {Seconds:F0}s", (int)res.StatusCode, wait.TotalSeconds);
+            res.Dispose();
+            await Task.Delay(wait, ct);
+        }
     }
 }

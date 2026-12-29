@@ -48,6 +48,12 @@ erDiagram
         integer Rank
         timestamptz LastUpdated
     }
+    RaceResultSplits {
+        uuid RaceResultSplitId PK
+        uuid ResultId FK
+        uuid RaceVariantSplitId FK
+        interval Time
+    }
     RaceResults {
         uuid ResultId PK
         uuid RaceId FK
@@ -73,6 +79,14 @@ erDiagram
         varchar(200) Name UK
         varchar(1000) Description "nullable"
         timestamptz CreatedAt
+    }
+    RaceVariantSplits {
+        uuid RaceVariantSplitId PK
+        uuid RaceVariantId FK
+        varchar(100) Name
+        text[] Aliases
+        integer Kind "enum SplitKind"
+        integer DisplayOrder
     }
     RaceVariants {
         uuid RaceVariantId PK
@@ -156,6 +170,7 @@ erDiagram
         text UploadedBy
         timestamptz UploadedAt
         integer Status "enum UploadStatus"
+        boolean SplitsOnly
         text ExtractedText "nullable"
         text[] KnownVariants
         boolean OnlyTheseVariants
@@ -199,8 +214,11 @@ erDiagram
     }
 
     RaceResults ||--o{ GrandPrixPoints : "ResultId (Cascade)"
+    RaceResults ||--o{ RaceResultSplits : "ResultId (Cascade)"
     RaceSeries |o--o{ UploadBatches : "RaceSeriesId (Cascade)"
     RaceSeries ||--o{ RaceVariants : "RaceSeriesId (Cascade)"
+    RaceVariantSplits ||--o{ RaceResultSplits : "RaceVariantSplitId (Restrict)"
+    RaceVariants ||--o{ RaceVariantSplits : "RaceVariantId (Cascade)"
     RaceVariants ||--o{ Races : "RaceVariantId (Restrict)"
     Races |o--o{ ResultReports : "RaceId (SetNull)"
     Races |o--o{ UploadBatches : "RaceId (Cascade)"

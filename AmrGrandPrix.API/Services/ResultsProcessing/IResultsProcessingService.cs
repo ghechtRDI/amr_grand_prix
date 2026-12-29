@@ -12,7 +12,7 @@ public interface IResultsProcessingService
     Task<List<ResultRow>> ProcessResultsAsync(List<ExtractedSection> sections);
 
     /// <summary>
-    /// Add a warning to each row whose time doesn't appear in the file's text, which means the LLM
+    /// Add a warning to each row whose finish or split time doesn't appear in the file's text, which means the LLM
     /// misread or changed it (e.g. "0:51:11" read as "1:51:11").
     /// </summary>
     void FlagTimesNotInSource(List<ResultRow> rows, string? sourceText);

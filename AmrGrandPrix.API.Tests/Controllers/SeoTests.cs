@@ -232,6 +232,7 @@ public class SpaFallbackHttpTests : IClassFixture<CustomWebApplicationFactory>, 
     [InlineData("/login")]
     [InlineData("/profile")]
     [InlineData("/admin/results/upload")]
+    [InlineData("/admin/results/add-splits")]
     [InlineData("/reset-password")]
     public async Task PrivatePages_AreNoIndex(string path) =>
         await AssertPage(await _client.GetAsync(path), HttpStatusCode.OK, noIndex: true);

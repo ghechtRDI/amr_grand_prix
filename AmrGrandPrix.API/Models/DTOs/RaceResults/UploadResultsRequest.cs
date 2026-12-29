@@ -121,6 +121,27 @@ public class SaveResultsRequest
 
     public Guid RaceId { get; set; }
     public List<ResultRow> Results { get; set; } = new();
+
+    /// <summary>
+    /// The file's split columns to save, in course order, and which of the course's splits each
+    /// one is. Rows' split times under any other label are not saved.
+    /// </summary>
+    public List<SplitColumn> SplitColumns { get; set; } = new();
+}
+
+/// <summary>Maps a file's split column to a split on the course.</summary>
+public class SplitColumn
+{
+    /// <summary>The column heading in the file, as on <see cref="ResultRowSplit.Label"/>.</summary>
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The course split's name or alias. With <see cref="Kind"/>, picks an existing
+    /// <see cref="RaceVariantSplit"/>, or creates one if there's no match.
+    /// </summary>
+    public string Name { get; set; } = string.Empty;
+
+    public SplitKind Kind { get; set; }
 }
 
 public class SaveResultsResponse
@@ -129,6 +150,8 @@ public class SaveResultsResponse
     public Guid RaceId { get; set; }
     public int ResultsSaved { get; set; }
     public int NewRunnersCreated { get; set; }
+    /// <summary>How many of the saved results have at least one split time.</summary>
+    public int ResultsWithSplits { get; set; }
     public List<Guid> ResultIds { get; set; } = new();
     public List<SkippedResultDto> SkippedResults { get; set; } = new();
     public string? Message { get; set; }

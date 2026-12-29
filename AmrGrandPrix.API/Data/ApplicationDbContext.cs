@@ -16,8 +16,10 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<Race> Races { get; set; } = null!;
     public DbSet<RaceSeries> RaceSeries { get; set; } = null!;
     public DbSet<RaceVariant> RaceVariants { get; set; } = null!;
+    public DbSet<RaceVariantSplit> RaceVariantSplits { get; set; } = null!;
     public DbSet<Runner> Runners { get; set; } = null!;
     public DbSet<RaceResult> RaceResults { get; set; } = null!;
+    public DbSet<RaceResultSplit> RaceResultSplits { get; set; } = null!;
     public DbSet<GrandPrixPoints> GrandPrixPoints { get; set; } = null!;
     public DbSet<GrandPrixStanding> GrandPrixStandings { get; set; } = null!;
     public DbSet<GrandPrixSeason> GrandPrixSeasons { get; set; } = null!;
@@ -120,6 +122,18 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+        // Configure RaceVariantSplit entity
+        builder.Entity<RaceVariantSplit>(entity =>
+        {
+            entity.HasKey(s => s.RaceVariantSplitId);
+            entity.HasIndex(s => new { s.RaceVariantId, s.Name, s.Kind }).IsUnique();
+
+            entity.HasOne(s => s.RaceVariant)
+                .WithMany(v => v.Splits)
+                .HasForeignKey(s => s.RaceVariantId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
         // Configure Runner entity
         builder.Entity<Runner>(entity =>
         {
@@ -163,6 +177,23 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             entity.HasOne(r => r.UploadBatch)
                 .WithMany(batch => batch.Results)
                 .HasForeignKey(r => r.UploadBatchId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Configure RaceResultSplit entity
+        builder.Entity<RaceResultSplit>(entity =>
+        {
+            entity.HasKey(s => s.RaceResultSplitId);
+            entity.HasIndex(s => new { s.ResultId, s.RaceVariantSplitId }).IsUnique();
+
+            entity.HasOne(s => s.Result)
+                .WithMany(r => r.Splits)
+                .HasForeignKey(s => s.ResultId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(s => s.Split)
+                .WithMany(d => d.ResultSplits)
+                .HasForeignKey(s => s.RaceVariantSplitId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 

@@ -21,17 +21,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Progress } from '@/components/ui/progress';
 import { readError } from '@/services/api';
 import { cn } from '@/lib/utils';
-
-const POLL_INTERVAL_MS = 1500;
-const MAX_POLL_FAILURES = 5;
-
-// Share of the bar given to each phase: uploading the file, waiting for the LLM's first rows,
-// then extracting rows. The last 5% is left for the results arriving.
-const UPLOAD_END = 8;
-const START_END = 15;
-const EXTRACT_END = 95;
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+import { formatElapsed, pollUntilExtracted, progressLabel, progressPercent } from './extractionProgress';
 
 /** POST with upload-progress events (fetch can't report request-body progress). */
 function postWithProgress(url, body, onProgress) {
@@ -44,54 +34,6 @@ function postWithProgress(url, body, onProgress) {
     xhr.onerror = () => reject(new Error('Network error while uploading the file'));
     xhr.send(body);
   });
-}
-
-/** Bar percentage for the current phase (see the *_END constants). */
-function progressPercent({ phase, uploadFraction, rows, expectedRows, extractingSeconds }) {
-  switch (phase) {
-    case 'uploading':
-      return UPLOAD_END * uploadFraction;
-    case 'queued':
-      return UPLOAD_END;
-    case 'extracting': {
-      if (rows === 0) {
-        // The model reads the whole file before writing its first row; ease toward START_END.
-        return UPLOAD_END + (START_END - UPLOAD_END) * (1 - Math.exp(-extractingSeconds / 15));
-      }
-      // Without an estimate, approach the end asymptotically instead of claiming a fraction.
-      const fraction = expectedRows ? Math.min(rows / expectedRows, 1) : 1 - Math.exp(-rows / 250);
-      return START_END + (EXTRACT_END - START_END) * fraction;
-    }
-    case 'done':
-      return 100;
-    default:
-      return 0;
-  }
-}
-
-function formatElapsed(seconds) {
-  const m = Math.floor(seconds / 60);
-  const s = String(Math.floor(seconds % 60)).padStart(2, '0');
-  return `${m}:${s}`;
-}
-
-function progressLabel({ phase, uploadFraction, rows, expectedRows }) {
-  switch (phase) {
-    case 'uploading':
-      return `Uploading file… ${Math.round(uploadFraction * 100)}%`;
-    case 'queued':
-      return 'Waiting for another upload to finish extracting…';
-    case 'extracting':
-      if (rows === 0) return 'AI is reading the file…';
-      if (expectedRows && rows >= expectedRows) return `Extracted ${rows} results — finishing up…`;
-      return expectedRows
-        ? `Extracted ${rows} of ~${expectedRows} results…`
-        : `Extracted ${rows} results…`;
-    case 'done':
-      return `Done — extracted ${rows} results`;
-    default:
-      return '';
-  }
 }
 
 export default function FileUploadStep({ wizardData, onNext, onBack, onCancel }) {
@@ -174,7 +116,14 @@ export default function FileUploadStep({ wizardData, onNext, onBack, onCancel })
       const { uploadBatchId, expectedRows } = await uploadRes.json();
       setProgress({ phase: 'queued', uploadFraction: 1, rows: 0, expectedRows });
 
-      const result = await pollUntilExtracted(uploadBatchId);
+      const status = await pollUntilExtracted(uploadBatchId, {
+        isCancelled: () => unmountedRef.current,
+        onProgress: (update) => {
+          if (update.phase === 'extracting') setExtractingSince((since) => since ?? Date.now());
+          setProgress((p) => ({ ...p, ...update }));
+        },
+      });
+      const result = status?.result;
       if (!result) return; // left the page; the batch will be waiting under Results Management
 
       setProgress((p) => ({ ...p, phase: 'done', rows: result.totalRows }));
@@ -193,46 +142,6 @@ export default function FileUploadStep({ wizardData, onNext, onBack, onCancel })
       setProgress({ phase: 'idle', uploadFraction: 0, rows: 0, expectedRows: null });
       setProcessing(false);
     }
-  };
-
-  /** Poll the batch until extraction finishes; resolves with the parsed results (null if unmounted). */
-  const pollUntilExtracted = async (batchId) => {
-    let failures = 0;
-    while (!unmountedRef.current) {
-      await sleep(POLL_INTERVAL_MS);
-      if (unmountedRef.current) break;
-
-      let status;
-      try {
-        const res = await fetch(`/api/results/upload/${batchId}`, {
-          headers: { Authorization: `Bearer ${tokenService.getAccessToken()}` },
-        });
-        if (!res.ok) {
-          // A 4xx is a real answer (e.g. the batch was deleted); retry only server/network blips.
-          if (res.status < 500) throw Object.assign(new Error(await readError(res)), { fatal: true });
-          throw new Error(await readError(res));
-        }
-        status = await res.json();
-        failures = 0;
-      } catch (err) {
-        if (err.fatal || ++failures >= MAX_POLL_FAILURES) throw err;
-        continue;
-      }
-
-      switch (status.state) {
-        case 'Ready':
-          return status.result;
-        case 'Failed':
-          throw new Error(`Extraction failed: ${status.error || 'unknown error'}`);
-        case 'Extracting':
-          setExtractingSince((since) => since ?? Date.now());
-          setProgress((p) => ({ ...p, phase: 'extracting', rows: status.rowsExtracted, expectedRows: status.expectedRows }));
-          break;
-        default: // Queued
-          setProgress((p) => ({ ...p, phase: 'queued' }));
-      }
-    }
-    return null;
   };
 
   const extractingSeconds = extractingSince ? Math.max(0, (now - extractingSince) / 1000) : 0;

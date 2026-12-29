@@ -81,10 +81,11 @@ public class LlmExtractionService : ILlmExtractionService
         public string? Name   { get; set; }
         public string? Gender { get; set; }
         public string? Course { get; set; }
+        public List<ExtractedSplitColumn>? Splits { get; set; }
         public List<LlmRow> Rows { get; set; } = new();
 
         public ExtractedSection ToExtractedSection() =>
-            new(Name, Gender, Course, Rows.Select(r => r.ToExtractedRow()).ToList());
+            new(Name, Gender, Course, Rows.Select(r => r.ToExtractedRow()).ToList(), Splits);
     }
 
     private sealed class LlmRow
@@ -99,8 +100,9 @@ public class LlmExtractionService : ILlmExtractionService
         public string? TimeString  { get; set; }
         public string? Status      { get; set; }
         public string? Notes       { get; set; }
+        public List<string?>? Splits { get; set; }
 
         public ExtractedRow ToExtractedRow() =>
-            new(Place, Name, Age, AgeCategory, Gender, TimeString, Status ?? "Finished", Notes);
+            new(Place, Name, Age, AgeCategory, Gender, TimeString, Status ?? "Finished", Notes, Splits);
     }
 }

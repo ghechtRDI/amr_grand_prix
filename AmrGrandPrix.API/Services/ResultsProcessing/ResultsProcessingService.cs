@@ -36,12 +36,16 @@ public class ResultsProcessingService : IResultsProcessingService
             if (useLastFirst)
                 _logger.LogInformation("Section '{Section}': detected residual Last,First format", section.Name);
 
+            var splitColumns = SplitColumnsOf(section);
+            var sectionStart = resultRows.Count;
+
             foreach (var row in section.Rows)
             {
                 rowNumber++;
                 try
                 {
                     var resultRow = ProcessSingleRow(row, sectionGender, courseVariant, useLastFirst, rowNumber);
+                    AddSplits(resultRow, row, splitColumns);
                     resultRows.Add(resultRow);
                 }
                 catch (Exception ex)
@@ -58,10 +62,89 @@ public class ResultsProcessingService : IResultsProcessingService
                     });
                 }
             }
+
+            SplitRules.FlagInconsistentSplits(resultRows.GetRange(sectionStart, resultRows.Count - sectionStart));
         }
+
+        FlagMissingPlaces(resultRows);
 
         _logger.LogInformation("Processed {Count} result rows", resultRows.Count);
         return await Task.FromResult(resultRows);
+    }
+
+    /// <summary>
+    /// Warn where the places skip numbers (240 then 281), since the LLM may have left those results
+    /// out. Can't tell when the end of a list is missing.
+    /// </summary>
+    private static void FlagMissingPlaces(List<ResultRow> rows)
+    {
+        foreach (var course in rows.Where(r => r.Place > 0).GroupBy(r => r.CourseVariant?.ToUpperInvariant()))
+        {
+            // Places are per gender if two genders share one, otherwise across the whole course
+            var perGender = course.GroupBy(r => r.Place).Any(p => p.Select(r => r.Gender).Distinct().Count() > 1);
+            foreach (var list in course.GroupBy(r => perGender ? r.Gender : null))
+            {
+                var places = list.GroupBy(r => r.Place!.Value).OrderBy(p => p.Key).ToList();
+                var gaps = new List<(ResultRow After, int First, int Last)>();
+                var (previous, tied) = (0, 1);
+                foreach (var place in places)
+                {
+                    // After a two-way tie for 5th, the next place is 7th
+                    if (place.Key > previous + tied)
+                        gaps.Add((place.First(), previous + tied, place.Key - 1));
+                    (previous, tied) = (place.Key, place.Count());
+                }
+
+                // Mostly gaps: the places aren't a running count of this list
+                if (gaps.Sum(g => g.Last - g.First + 1) > places.Count)
+                    continue;
+                foreach (var (after, first, last) in gaps)
+                    after.ValidationIssues.Add(new() { Field = "Place", Severity = ValidationSeverity.Warning,
+                        Message = first == last
+                            ? $"Place {first} is missing before this result. Check whether the AI left out a row."
+                            : $"Places {first}-{last} are missing before this result. Check whether the AI left out rows." });
+            }
+        }
+    }
+
+    /// <summary>
+    /// The section's split columns. A trailing "Time" is dropped, since files are inconsistent about
+    /// it ("Top" / "Top Time"), and repeated headings are made distinct ("Lap", "Lap (2)").
+    /// </summary>
+    private static List<(string Label, SplitKind Kind)> SplitColumnsOf(ExtractedSection section)
+    {
+        var columns = new List<(string Label, SplitKind Kind)>();
+        foreach (var split in section.Splits ?? [])
+        {
+            var heading = Regex.Replace(split.Label?.Trim() ?? "", @"\s+time$", "", RegexOptions.IgnoreCase);
+            if (heading.Length == 0)
+                heading = $"Split {columns.Count + 1}";
+            var label = heading;
+            for (var n = 2; columns.Any(c => string.Equals(c.Label, label, StringComparison.OrdinalIgnoreCase)); n++)
+                label = $"{heading} ({n})";
+            columns.Add((label, string.Equals(split.Kind, "segment", StringComparison.OrdinalIgnoreCase)
+                ? SplitKind.Segment
+                : SplitKind.Elapsed));
+        }
+        return columns;
+    }
+
+    private static void AddSplits(ResultRow resultRow, ExtractedRow row, List<(string Label, SplitKind Kind)> columns)
+    {
+        var times = row.Splits ?? [];
+        resultRow.Splits = columns
+            .Select((c, i) => new ResultRowSplit
+            {
+                Label = c.Label,
+                Kind = c.Kind,
+                TimeString = string.IsNullOrWhiteSpace(times.ElementAtOrDefault(i)) ? null : times[i]!.Trim()
+            })
+            .ToList();
+
+        // Values are matched to columns by position, so a wrong count means some may be misplaced
+        if (times.Count > 0 && times.Count != columns.Count)
+            resultRow.ValidationIssues.Add(new() { Field = "Splits", Severity = ValidationSeverity.Warning,
+                Message = $"The AI read {times.Count} split time(s) for {columns.Count} column(s), so some may be missing or in the wrong column. Check the source." });
     }
 
     public void AssignVariants(List<ResultRow> rows, IReadOnlyCollection<RaceVariant> seriesVariants)
@@ -81,22 +164,35 @@ public class ResultsProcessingService : IResultsProcessingService
         if (string.IsNullOrEmpty(sourceText))
             return;
 
-        static string Number(Match m) => m.Value.TrimEnd('.', ',');
+        // Without leading zero fields, so "0:42:30" and "42:30" are the same time
+        static string Number(Match m) => Regex.Replace(m.Value.TrimEnd('.', ','), @"^(?:0+:)*0*(?=\d)", "");
         var sourceTimes = Regex.Matches(sourceText, @"\d[\d:.,]*").Select(Number).ToHashSet();
-        var timed = rows
-            .Select(r => (Row: r, Time: Regex.Match(r.TimeString ?? "", @"\d[\d:.,]*")))
-            .Where(r => r.Time.Success)
-            .ToList();
-        var missing = timed.Where(r => !sourceTimes.Contains(Number(r.Time))).ToList();
+        // How many clock times ("42:30") the file prints
+        var clockTimes = Regex.Count(sourceText, @"(?<![\d:])\d{1,2}:\d{2}(?![\d])");
 
-        // If most are missing, the file writes times in a form the LLM had to convert, so a
-        // difference says nothing about any one row
-        if (missing.Count * 2 > timed.Count)
-            return;
+        FlagMissing(rows.Select(r => (r, r.TimeString)), "Time");
+        FlagMissing(rows.SelectMany(r => r.Splits.Select(s => (r, s.TimeString))), "Splits");
 
-        foreach (var (row, _) in missing)
-            row.ValidationIssues.Add(new() { Field = "Time", Severity = ValidationSeverity.Warning,
-                                             Message = $"\"{row.TimeString}\" isn't in the uploaded file, so the AI may have misread it. Check the source." });
+        void FlagMissing(IEnumerable<(ResultRow Row, string? TimeString)> times, string field)
+        {
+            var timed = times
+                .Select(t => (t.Row, t.TimeString, Time: Regex.Match(t.TimeString ?? "", @"\d[\d:.,]*")))
+                .Where(t => t.Time.Success)
+                .ToList();
+            var missing = timed.Where(t => !sourceTimes.Contains(Number(t.Time))
+                                      // Excel exports of MM:SS can read "45:17:00", which the LLM may tidy up
+                                      && !sourceTimes.Contains(Number(t.Time) + ":00")).ToList();
+
+            // If most are missing and the file has too few clock times to have listed them, it writes
+            // times in a form the LLM had to convert, so a difference says nothing about any one row.
+            // Otherwise the LLM changed them all (e.g. added an hour to every finish).
+            if (missing.Count * 2 > timed.Count && clockTimes < timed.Count)
+                return;
+
+            foreach (var (row, timeString, _) in missing)
+                row.ValidationIssues.Add(new() { Field = field, Severity = ValidationSeverity.Warning,
+                                                 Message = $"\"{timeString}\" isn't in the uploaded file, so the AI may have misread it. Check the source." });
+        }
     }
 
     private ResultRow ProcessSingleRow(
