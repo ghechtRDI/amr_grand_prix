@@ -41,10 +41,15 @@ public static class PdfTextExtractor
             var column = (int)Math.Round((word.BoundingBox.Left - left) / charWidth);
             if (text.Length > 0)
                 text.Append(' ', Math.Max(1, column - text.Length));
-            text.Append(word.Text);
+            text.Append(TextOf(word));
         }
         return text.ToString();
     }
+
+    private static string TextOf(Word word) =>
+        string.Concat(word.Letters.Select(l => l.PointSize > 0
+            ? PdfGlyphText.Read(l.FontName, l.Value, l.Width / l.PointSize, l.GlyphRectangle.Height / l.PointSize)
+            : l.Value));
 
     // On the narrow side of the page's character widths: too wide, and tightly spaced columns would
     // run out of room and lose their alignment.
