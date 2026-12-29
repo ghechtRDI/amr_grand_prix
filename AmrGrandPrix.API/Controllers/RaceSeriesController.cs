@@ -87,6 +87,7 @@ public class RaceSeriesController : ControllerBase
             .Include(s => s.Variants)
             .ThenInclude(v => v.Races)
             .ThenInclude(r => r.Results)
+            .Include(s => s.Variants).ThenInclude(v => v.Splits)
             .AsSplitQuery()
             .FirstOrDefaultAsync(s => s.RaceSeriesId == id);
 
@@ -219,6 +220,8 @@ public class RaceSeriesController : ControllerBase
     {
         var target = await _context.RaceSeries
             .Include(s => s.Variants).ThenInclude(v => v.Races)
+            .Include(s => s.Variants).ThenInclude(v => v.Splits)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(s => s.RaceSeriesId == targetId);
         if (target == null)
             return NotFound($"Race series {targetId} not found");
@@ -229,6 +232,8 @@ public class RaceSeriesController : ControllerBase
 
         var sourceSeries = await _context.RaceSeries
             .Include(s => s.Variants).ThenInclude(v => v.Races)
+            .Include(s => s.Variants).ThenInclude(v => v.Splits).ThenInclude(s => s.ResultSplits)
+            .AsSplitQuery()
             .Where(s => sourceIds.Contains(s.RaceSeriesId))
             .ToListAsync();
 
@@ -308,7 +313,7 @@ public class RaceSeriesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<RaceVariantDto>> UpdateVariant(Guid variantId, [FromBody] RaceVariantRequest request)
     {
-        var variant = await _context.RaceVariants.FindAsync(variantId);
+        var variant = await _context.RaceVariants.Include(v => v.Splits).FirstOrDefaultAsync(v => v.RaceVariantId == variantId);
         if (variant == null)
             return NotFound($"Race variant {variantId} not found");
 
@@ -375,6 +380,8 @@ public class RaceSeriesController : ControllerBase
 
         var variants = await _context.RaceVariants
             .Include(v => v.Races)
+            .Include(v => v.Splits).ThenInclude(s => s.ResultSplits)
+            .AsSplitQuery()
             .Where(v => v.RaceVariantId == sourceVariantId || v.RaceVariantId == targetVariantId)
             .ToListAsync();
         var source = variants.FirstOrDefault(v => v.RaceVariantId == sourceVariantId);
@@ -398,7 +405,7 @@ public class RaceSeriesController : ControllerBase
     }
 
     /// <summary>
-    /// Moves <paramref name="source"/>'s races to <paramref name="target"/>, adds its name and
+    /// Moves <paramref name="source"/>'s races and splits to <paramref name="target"/>, adds its name and
     /// aliases to the target's aliases, and marks it for deletion. Returns an error message
     /// (and changes nothing) if both have a race in the same year.
     /// </summary>
@@ -415,6 +422,29 @@ public class RaceSeriesController : ControllerBase
             target.Races.Add(race);
         }
         source.Races.Clear();
+
+        // A split the target also has is merged into it; otherwise it moves over. Either way the
+        // moved races' results keep their split times.
+        foreach (var split in source.Splits.ToList())
+        {
+            source.Splits.Remove(split);
+            var match = target.Splits.FirstOrDefault(s => s.Matches(split.Name, split.Kind));
+            if (match == null)
+            {
+                split.RaceVariantId = target.RaceVariantId;
+                split.DisplayOrder = target.Splits.Count == 0 ? 0 : target.Splits.Max(s => s.DisplayOrder) + 1;
+                target.Splits.Add(split);
+                continue;
+            }
+            foreach (var time in split.ResultSplits.ToList())
+            {
+                time.RaceVariantSplitId = match.RaceVariantSplitId;
+                match.ResultSplits.Add(time);
+            }
+            split.ResultSplits.Clear();
+            match.Aliases = NormalizeAliases(match.Aliases.Append(split.Name).Concat(split.Aliases), match.Name);
+            _context.RaceVariantSplits.Remove(split);
+        }
 
         target.Aliases = NormalizeAliases(target.Aliases.Append(source.Name).Concat(source.Aliases), target.Name);
         _context.RaceVariants.Remove(source);
@@ -465,7 +495,11 @@ public class RaceSeriesController : ControllerBase
         RecordTimeFemale = v.RecordTimeFemale,
         RecordHolderMale = v.RecordHolderMale,
         RecordHolderFemale = v.RecordHolderFemale,
-        RaceCount = v.Races.Count
+        RaceCount = v.Races.Count,
+        Splits = v.Splits
+            .OrderBy(s => s.DisplayOrder)
+            .Select(s => new RaceVariantSplitDto { Name = s.Name, Aliases = s.Aliases, Kind = s.Kind })
+            .ToList()
     };
 }
 
@@ -506,6 +540,16 @@ public class RaceVariantDto
     public string? RecordHolderMale { get; set; }
     public string? RecordHolderFemale { get; set; }
     public int RaceCount { get; set; }
+
+    /// <summary>Checkpoints recorded on this course, in course order.</summary>
+    public List<RaceVariantSplitDto> Splits { get; set; } = new();
+}
+
+public class RaceVariantSplitDto
+{
+    public string Name { get; set; } = string.Empty;
+    public List<string> Aliases { get; set; } = new();
+    public SplitKind Kind { get; set; }
 }
 
 public class RaceSeriesInstanceDto

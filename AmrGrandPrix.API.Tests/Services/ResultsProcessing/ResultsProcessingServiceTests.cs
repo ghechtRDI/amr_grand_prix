@@ -184,6 +184,28 @@ public class ResultsProcessingServiceTests
             .Should().NotContain(i => i.Field == "Time" && i.Severity == ValidationSeverity.Error);
     }
 
+    private async Task<List<string>> PlaceWarnings(params (string Gender, int[] Places)[] lists)
+    {
+        var sections = lists.Select(l => new ExtractedSection(null, l.Gender, null,
+            l.Places.Select(p => new ExtractedRow(p, $"Runner {p}", 30, null, null, "42:30", "Finished", null)).ToList())).ToList();
+        return (await _service.ProcessResultsAsync(sections)).SelectMany(r => r.ValidationIssues
+            .Where(i => i.Field == "Place" && i.Severity == ValidationSeverity.Warning)
+            .Select(i => $"{r.Gender} {r.Place}: {i.Message}")).ToList();
+    }
+
+    [Fact]
+    public async Task MissingPlaces_AreFlagged_PerGender() =>
+        // The women's list has the places the men's is missing
+        (await PlaceWarnings(("Male", [1, 2, 3, 4, 7]), ("Female", [1, 2, 3, 4, 5, 6, 7])))
+            .Should().ContainSingle().Which.Should().StartWith("Male 7: Places 5-6 are missing");
+
+    [Fact]
+    public async Task MissingPlaces_IgnoresTies_AndPlacesSharedAcrossGenders()
+    {
+        (await PlaceWarnings(("Male", [1, 2, 2, 4, 5]))).Should().BeEmpty();
+        (await PlaceWarnings(("Male", [1, 3, 4]), ("Female", [2, 5]))).Should().BeEmpty();
+    }
+
     [Fact]
     public void FlagTimesNotInSource_WarnsOnlyOnTheMisreadTime()
     {
@@ -193,6 +215,45 @@ public class ResultsProcessingServiceTests
         _service.FlagTimesNotInSource(rows, "1 Ann 0:51:11,8\n2 Bea 0:52:52,6\n3 Cy 42:30.");
 
         rows.Select(r => r.ValidationIssues.Count).Should().Equal(1, 0, 0, 0);
+    }
+
+    [Fact]
+    public void FlagTimesNotInSource_WarnsOnEveryRow_WhenTheAiChangedThemAll()
+    {
+        // Seen with the 2014 Mount Marathon file: an hour added to every finish
+        var rows = new[] { "1:52:49", "1:52:51" }
+            .Select(t => new ResultRow { TimeString = t, ValidationIssues = [] }).ToList();
+
+        _service.FlagTimesNotInSource(rows, "Holly 1 21:29 1 52:49\nChristy 3 22:12 2 52:51");
+
+        rows.Should().OnlyContain(r => r.ValidationIssues.Count == 1);
+    }
+
+    [Theory]
+    [InlineData("42:30", "Ann 0:42:30")]
+    [InlineData("0:42:30", "Ann 42:30")]
+    [InlineData("45:17", "Brian 45:17:00")]
+    public void FlagTimesNotInSource_IgnoresPaddingDifferences(string time, string source)
+    {
+        var rows = new List<ResultRow> { new() { TimeString = time, ValidationIssues = [] } };
+
+        _service.FlagTimesNotInSource(rows, source);
+
+        rows[0].ValidationIssues.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void FlagTimesNotInSource_ChecksSplitsToo()
+    {
+        var row = new ResultRow
+        {
+            TimeString = "43:08", ValidationIssues = [],
+            Splits = [new() { Label = "Up", TimeString = "31:31" }, new() { Label = "Down", TimeString = "11:88" }]
+        };
+
+        _service.FlagTimesNotInSource([row], "David 1 31:31 8 11:38 43:08");
+
+        row.ValidationIssues.Should().ContainSingle(i => i.Field == "Splits" && i.Message.Contains("11:88"));
     }
 
     [Fact]

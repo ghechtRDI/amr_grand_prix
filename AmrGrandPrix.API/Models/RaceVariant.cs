@@ -69,6 +69,9 @@ public class RaceVariant
     public virtual RaceSeries RaceSeries { get; set; } = null!;
     public virtual ICollection<Race> Races { get; set; } = new List<Race>();
 
+    /// <summary>Timing checkpoints recorded on this course in at least one year.</summary>
+    public virtual ICollection<RaceVariantSplit> Splits { get; set; } = new List<RaceVariantSplit>();
+
     /// <summary>Whether <paramref name="label"/> is this variant's name or one of its aliases.</summary>
     public bool Matches(string? label)
     {

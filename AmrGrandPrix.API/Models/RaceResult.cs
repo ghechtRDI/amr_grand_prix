@@ -98,5 +98,8 @@ public class RaceResult
     [ForeignKey("UploadBatchId")]
     public virtual UploadBatch UploadBatch { get; set; } = null!;
 
+    /// <summary>Checkpoint times, for races that recorded them; empty otherwise.</summary>
+    public virtual ICollection<RaceResultSplit> Splits { get; set; } = new List<RaceResultSplit>();
+
     public virtual ICollection<GrandPrixPoints> GrandPrixPoints { get; set; } = new List<GrandPrixPoints>();
 }

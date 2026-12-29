@@ -81,6 +81,7 @@ public class SpaPageResolver
         ["profile"] = SpaPage.Private("Your Profile"),
         ["admin/results"] = SpaPage.Private("Results Management"),
         ["admin/results/upload"] = SpaPage.Private("Upload Results"),
+        ["admin/results/add-splits"] = SpaPage.Private("Add Splits"),
         ["admin/runners"] = SpaPage.Private("Racer Management"),
         ["admin/users"] = SpaPage.Private("User Management"),
     };

@@ -17,7 +17,7 @@ import { cn, formatDateOnly } from '@/lib/utils';
 const groupKeyFor = (row) => (row.courseVariant || '').trim();
 
 // rowNumber: the row's 1-based position in its section, used by the server to identify skipped rows.
-const toResultPayload = (row, index) => ({
+const toResultPayload = (row, index, splitColumns) => ({
   rowNumber: index + 1,
   name: row.name,
   age: row.age ? parseInt(row.age) : null,
@@ -30,7 +30,12 @@ const toResultPayload = (row, index) => ({
   matchedRunnerId: row.matchedRunnerId || null,
   updateRunnerAge: !!row.updateRunnerAge,
   isCourseRecord: !!row.isCourseRecord,
+  splits: splitColumns
+    .map(({ label, kind }) => ({ label, kind, timeString: String(row.splits?.[label] ?? '').trim() }))
+    .filter((s) => s.timeString),
 });
+
+const hasSplits = (row, splitColumns) => splitColumns.some(({ label }) => String(row.splits?.[label] ?? '').trim());
 
 function StatBlock({ label, value, className }) {
   return (
@@ -82,6 +87,7 @@ export default function ConfirmationStep({ wizardData, onBack, onCancel }) {
         // Multi-variant upload: this variant's race doesn't exist yet - created on save.
         pendingRace: isPrimary ? null : groupRaces[key]?.pendingRace || null,
         raceName: isPrimary ? raceSelection.raceName : (groupRaces[key]?.raceName || key),
+        splitColumns: wizardData.splitColumns?.[key] || [],
         isGrandPrixRace: isPrimary ? !!raceSelection.isGrandPrixRace : !!groupRaces[key]?.isGrandPrixRace,
         uploadBatchId: isBatchOwner ? uploadBatchId : null,
         sourceUploadBatchId: isBatchOwner ? null : uploadBatchId,
@@ -99,6 +105,8 @@ export default function ConfirmationStep({ wizardData, onBack, onCancel }) {
     dnfCount: reviewedData.filter(r => r.status === 'DNF').length,
     dnsCount: reviewedData.filter(r => r.status === 'DNS').length,
     dqCount: reviewedData.filter(r => r.status === 'DQ').length,
+    withSplits: saveGroups.reduce(
+      (n, group) => n + group.rows.filter((row) => hasSplits(row, group.splitColumns)).length, 0),
     finishers: reviewedData.filter(r => r.status === 'Finished').length,
   };
 
@@ -129,7 +137,8 @@ export default function ConfirmationStep({ wizardData, onBack, onCancel }) {
           raceId,
           uploadBatchId: group.uploadBatchId,
           sourceUploadBatchId: group.sourceUploadBatchId,
-          results: group.rows.map((row, i) => toResultPayload(row, i)),
+          results: group.rows.map((row, i) => toResultPayload(row, i, group.splitColumns)),
+          splitColumns: group.splitColumns,
         };
 
         const response = await fetch('/api/results/save', {
@@ -206,7 +215,8 @@ export default function ConfirmationStep({ wizardData, onBack, onCancel }) {
               {groupSuccess ? (
                 <>
                   <p className="text-sm text-muted-foreground">
-                    {result.resultsSaved} result(s) saved.
+                    {result.resultsSaved} result(s) saved
+                    {result.resultsWithSplits > 0 && `, ${result.resultsWithSplits} with split times`}.
                     {group.isGrandPrixRace && (
                       <span> Grand Prix standings have been updated automatically.</span>
                     )}
@@ -323,6 +333,7 @@ export default function ConfirmationStep({ wizardData, onBack, onCancel }) {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6">
             <StatBlock label="Total" value={stats.totalResults} />
             <StatBlock label="Finishers" value={stats.finishers} className="text-success" />
+            {stats.withSplits > 0 && <StatBlock label="With Splits" value={stats.withSplits} />}
             {stats.newRunners > 0 && <StatBlock label="New Runners" value={stats.newRunners} />}
             {stats.dnfCount > 0 && (
               <StatBlock label="DNF" value={stats.dnfCount} className="text-amber-600 dark:text-amber-400" />

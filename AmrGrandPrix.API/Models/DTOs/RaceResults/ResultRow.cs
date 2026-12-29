@@ -22,6 +22,12 @@ public class ResultRow
     public string? Notes { get; set; }
 
     /// <summary>
+    /// The row's split times, in the file's column order. Columns the runner has no time for are
+    /// included with a null time during review.
+    /// </summary>
+    public List<ResultRowSplit> Splits { get; set; } = new();
+
+    /// <summary>
     /// Course/event variant this row's source section was tagged with (e.g. "Full Monty",
     /// "Junior 1-Mile"), as detected by the LLM — rewritten to the canonical variant name when it
     /// matches a known variant or alias. Null when the uploaded document describes only one race.
@@ -64,6 +70,20 @@ public class ResultRow
     /// <see cref="Services.ResultsProcessing.CourseRecordRules"/>.
     /// </summary>
     public bool IsCourseRecord { get; set; }
+}
+
+/// <summary>
+/// One split time on a row being reviewed
+/// </summary>
+public class ResultRowSplit
+{
+    /// <summary>The split's column heading in the file (see <see cref="SplitColumn.Label"/>).</summary>
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>As detected by the LLM; on save, <see cref="SplitColumn.Kind"/> is what counts.</summary>
+    public SplitKind Kind { get; set; }
+
+    public string? TimeString { get; set; }
 }
 
 /// <summary>

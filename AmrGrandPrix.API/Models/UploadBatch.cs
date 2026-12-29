@@ -51,6 +51,12 @@ public class UploadBatch
     [Required]
     public UploadStatus Status { get; set; } = UploadStatus.Pending;
 
+    /// <summary>
+    /// The file was read again only to add split times to results already in the race (and the
+    /// other races it covers): see <c>SplitImportsController</c>. It never creates results.
+    /// </summary>
+    public bool SplitsOnly { get; set; }
+
     // Background extraction inputs (see ExtractionWorker). The file's text is pulled out during
     // the upload request so the worker - including a restart re-queue - never needs the file.
     /// <summary>Plain text extracted from the uploaded file and sent to the LLM.</summary>

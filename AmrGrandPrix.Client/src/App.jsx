@@ -40,6 +40,7 @@ const Privacy = lazy(() => import('./pages/Privacy'));
 const Unauthorized = lazy(() => import('./pages/Unauthorized'));
 const ResultsUpload = lazy(() => import('./pages/admin/ResultsUpload'));
 const ResultsManagement = lazy(() => import('./pages/admin/ResultsManagement'));
+const AddSplits = lazy(() => import('./pages/admin/AddSplits'));
 const RunnerManagement = lazy(() => import('./pages/admin/RunnerManagement'));
 const UserManagement = lazy(() => import('./pages/admin/UserManagement'));
 
@@ -156,6 +157,16 @@ function App() {
                   <ProtectedRoute roles={['Admin', 'Manager']}>
                     <PageMeta title="Upload Results" noindex>
                       <ResultsUpload />
+                    </PageMeta>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/results/add-splits"
+                element={
+                  <ProtectedRoute roles={['Admin', 'Manager']}>
+                    <PageMeta title="Add Splits" noindex>
+                      <AddSplits />
                     </PageMeta>
                   </ProtectedRoute>
                 }

@@ -46,12 +46,20 @@ import {
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { AGE_CATEGORIES } from '@/lib/ageCategories';
+import SplitColumnsPanel from './SplitColumnsPanel';
+import { isInvalidSplitTime, splitColumnsError, splitColumnsFor } from './splitColumns';
 
 const columnHelper = createColumnHelper();
 
 // Columns whose values are numbers/times - right-aligned with tabular figures
 // for scannability, matching the rest of the app's data tables.
 const NUMERIC_COLUMN_IDS = new Set(['place', 'bib', 'age', 'time']);
+
+// Split columns come from the file, so their ids are this prefix plus the file's heading.
+const SPLIT_COLUMN_PREFIX = 'split:';
+const isSplitColumn = (id) => id.startsWith(SPLIT_COLUMN_PREFIX);
+const splitLabelOf = (id) => id.slice(SPLIT_COLUMN_PREFIX.length);
+const isNumericColumn = (id) => NUMERIC_COLUMN_IDS.has(id) || isSplitColumn(id);
 
 // Must match AmrGrandPrix.API.Models.GrandPrixConstants.MaxPlausibleRaceHours. Longer than
 // this, a parsed H:MM:SS time is more likely an LLM misread of a MM:SS time (e.g. "30:21"
@@ -236,6 +244,7 @@ function rowHasIssue(row, existingResult) {
   if (row.validationIssues?.length > 0) return true;
   if (isMissingRequired(row)) return true;
   if (looksShifted(row.time)) return true;
+  if (Object.values(row.splits || {}).some(isInvalidSplitTime)) return true;
   if (row.matchStatus === 'needs-confirmation') return true;
   const match = selectedMatchOf(row);
   if (row.matchStatus === 'auto-matched' && match && match.confidence < 1) return true;
@@ -383,18 +392,22 @@ function EditableCell({ getValue, row, column, table }) {
         onBlur={onBlur}
         onKeyDown={onKeyDown}
         autoFocus
-        className={cn('h-7 px-1.5 text-sm', NUMERIC_COLUMN_IDS.has(column.id) && 'text-right')}
+        className={cn('h-7 px-1.5 text-sm', isNumericColumn(column.id) && 'text-right')}
       />
     );
   }
+
+  const invalidSplit = isSplitColumn(column.id) && isInvalidSplitTime(value);
 
   return (
     <div
       onClick={() => setEditingCell(`${row.index}-${column.id}`)}
       className={cn(
         'flex min-h-7 cursor-pointer items-center rounded px-1.5 py-1 transition-colors hover:bg-muted/60',
-        NUMERIC_COLUMN_IDS.has(column.id) && 'justify-end tabular-nums'
+        isNumericColumn(column.id) && 'justify-end tabular-nums',
+        invalidSplit && 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
       )}
+      title={invalidSplit ? 'Not a valid time. Use MM:SS or H:MM:SS, or clear it.' : undefined}
     >
       {column.id === 'status' && value ? <StatusBadge status={value} /> : (value || '-')}
     </div>
@@ -603,6 +616,7 @@ function GroupRaceSelector({ groupKey, primaryRaceSelection, resolved, onResolve
 
   const resolveTo = (s, variant, race) => onResolve({
     raceId: race.raceId,
+    raceVariantId: variant.raceVariantId,
     raceName: raceService.raceLabel(s, variant),
     isGrandPrixRace: !!race.isGrandPrixRace,
   });
@@ -851,6 +865,17 @@ function RowSwatch({ className, children }) {
   );
 }
 
+// Table columns for the split times found in the file, one per heading.
+const splitTableColumns = (labels) =>
+  labels.map((label) =>
+    columnHelper.accessor((row) => row.splits?.[label] ?? '', {
+      id: SPLIT_COLUMN_PREFIX + label,
+      header: label,
+      cell: EditableCell,
+      size: 100,
+    })
+  );
+
 function DataReviewHelpDialog({ open, onOpenChange }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -947,7 +972,21 @@ function DataReviewHelpDialog({ open, onOpenChange }) {
             </p>
           </HelpSection>
 
-          <HelpSection title="8. Save a draft or continue">
+          <HelpSection title="8. Check split times">
+            <p>
+              If the file lists times at checkpoints (e.g. mid-mountain or the summit), they appear as
+              extra columns, with a <strong>Split times found</strong> box above the table. Check each
+              one&rsquo;s name and whether it counts from the start of the race or covers one leg only.
+              Next time a file uses the same heading, it&rsquo;s matched for you.
+            </p>
+            <p>
+              A runner with no time at a checkpoint can make the AI put later times in the wrong
+              column. Rows whose splits don&rsquo;t add up to the finish time get a warning. Splits never
+              affect places or Grand Prix points.
+            </p>
+          </HelpSection>
+
+          <HelpSection title="9. Save a draft or continue">
             <p>
               <strong>Save Draft</strong> stores your edits without saving any results or recalculating
               the Grand Prix. To pick up where you left off later, click <strong>Resume</strong> on
@@ -1076,6 +1115,9 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
       time:   row.timeString || '',
       gender: row.gender || '',
       bib:    row.bib    ?? '',
+      // Split times and their detected kinds by the file's column heading (see splitColumns.js)
+      splits: Object.fromEntries((row.splits || []).map(s => [s.label, s.timeString || ''])),
+      splitKinds: Object.fromEntries((row.splits || []).map(s => [s.label, s.kind])),
       status: row.status || 'Finished',
       courseVariant: row.courseVariant || '',
       validationIssues: row.validationIssues || [],
@@ -1102,6 +1144,8 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
   // Group key -> true when that section shows only rows with issues. Default: all rows.
   const [issuesOnly, setIssuesOnly] = useState({});
   const [helpOpen, setHelpOpen] = useState(false);
+  // Admin's changes to each section's split columns (see splitColumns.js).
+  const [splitSettings, setSplitSettings] = useState(wizardData.splitSettings || savedDraft?.splitSettings || {});
   const [draftState, setDraftState] = useState({
     saving: false,
     savedAt: wizardData.reviewDraftSavedAt || null,
@@ -1117,7 +1161,7 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
           Authorization: `Bearer ${tokenService.getAccessToken()}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ version: DRAFT_VERSION, rows: data, groupRaces }),
+        body: JSON.stringify({ version: DRAFT_VERSION, rows: data, groupRaces, splitSettings }),
       });
       if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
       const { savedAt } = await res.json();
@@ -1129,9 +1173,12 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
 
   const updateData = useCallback((rowIndex, columnId, value) => {
     setData(old =>
-      old.map((row, index) =>
-        index === rowIndex ? { ...row, [columnId]: value } : row
-      )
+      old.map((row, index) => {
+        if (index !== rowIndex) return row;
+        return isSplitColumn(columnId)
+          ? { ...row, splits: { ...row.splits, [splitLabelOf(columnId)]: value } }
+          : { ...row, [columnId]: value };
+      })
     );
   }, []);
 
@@ -1201,6 +1248,52 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
   // The existing race a group's rows will be saved to (none yet for a pending race).
   const targetRaceIdOf = (key) => (key === primaryKey ? primaryRaceSelection.raceId : groupRaces[key]?.raceId) || null;
 
+  // Split columns per section, named after the splits its course already has.
+  const splitLabels = useMemo(() => [...new Set(data.flatMap(row => Object.keys(row.splitKinds || {})))], [data]);
+  const hasSplits = splitLabels.length > 0;
+  const [seriesDetail, setSeriesDetail] = useState(null);
+  const [courseSplitsFailed, setCourseSplitsFailed] = useState(false);
+  useEffect(() => {
+    if (!hasSplits || !primaryRaceSelection.raceSeriesId) return;
+    let cancelled = false;
+    raceService.getSeriesDetail(primaryRaceSelection.raceSeriesId)
+      .then(s => { if (!cancelled) setSeriesDetail(s); })
+      .catch(() => { if (!cancelled) setCourseSplitsFailed(true); });
+    return () => { cancelled = true; };
+  }, [hasSplits, primaryRaceSelection.raceSeriesId]);
+
+  const courseSplitsOf = (key) => {
+    const target = groupRaces[key];
+    const variantId = key === primaryKey
+      ? primaryRaceSelection.raceVariantId
+      : target?.raceVariantId
+        ?? target?.pendingRace?.raceVariantId
+        ?? seriesDetail?.races.find(r => r.raceId === target?.raceId)?.raceVariantId;
+    return seriesDetail?.variants.find(v => v.raceVariantId === variantId)?.splits || [];
+  };
+  const splitGroups = new Map(groupKeys.map(key => {
+    const rows = data.filter(row => groupKeyOf(row) === key);
+    const columns = splitColumnsFor(rows, splitSettings[key], courseSplitsOf(key));
+    return [key, { columns, error: splitColumnsError(rows, columns) }];
+  }));
+  const splitPanel = (key) => (
+    <SplitColumnsPanel
+      columns={splitGroups.get(key)?.columns || []}
+      courseSplits={courseSplitsOf(key)}
+      error={splitGroups.get(key)?.error}
+      onChange={(label, change) =>
+        setSplitSettings(prev => ({
+          ...prev,
+          [key]: { ...prev[key], [label]: { ...prev[key]?.[label], ...change } },
+        }))
+      }
+    />
+  );
+  // Each section's table shows only its own split columns, and only the ones being saved.
+  const isColumnShown = (key, columnId) =>
+    !isSplitColumn(columnId) ||
+    !!splitGroups.get(key)?.columns.some(c => c.include && c.label === splitLabelOf(columnId));
+
   // Results already saved in each target race, to catch a runner being added to a race twice
   // (e.g. the same file uploaded again): raceId -> Map(runnerId -> result), or 'error'.
   const [existingByRace, setExistingByRace] = useState({});
@@ -1238,9 +1331,16 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
     setRemoveAlreadyInRaceOpen(false);
   };
 
+  const columns = useMemo(() => {
+    const afterTime = COLUMNS.findIndex(c => c.accessorKey === 'time') + 1;
+    return [...COLUMNS.slice(0, afterTime), ...splitTableColumns(splitLabels), ...COLUMNS.slice(afterTime)];
+    // `splitLabels` is a new array after every edit; the joined value only changes with the labels
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [splitLabels.join('\n')]);
+
   const table = useReactTable({
     data,
-    columns: COLUMNS,
+    columns,
     getCoreRowModel: getCoreRowModel(),
     meta: { editingCell, setEditingCell, updateData, updateRunnerMatch, requestDeleteRow, recordEligible, alreadyInRace },
   });
@@ -1271,17 +1371,17 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
   for (const row of table.getRowModel().rows) rowGroupsMap.get(groupKeyOf(row.original)).push(row);
   const rowGroups = Array.from(rowGroupsMap.entries());
 
-  const tableHead = (
+  const renderTableHead = (key) => (
     <TableHeader>
       {table.getHeaderGroups().map(headerGroup => (
         <TableRow key={headerGroup.id} className="hover:bg-transparent">
-          {headerGroup.headers.map(header => (
+          {headerGroup.headers.filter(h => isColumnShown(key, h.column.id)).map(header => (
             <TableHead
               key={header.id}
               style={{ width: header.getSize() }}
               className={cn(
                 'sticky top-0 z-10 h-9 whitespace-nowrap bg-zinc-900 text-[11px] font-semibold uppercase tracking-wider text-zinc-300 dark:bg-black',
-                NUMERIC_COLUMN_IDS.has(header.column.id) && 'text-right'
+                isNumericColumn(header.column.id) && 'text-right'
               )}
             >
               {flexRender(header.column.columnDef.header, header.getContext())}
@@ -1292,7 +1392,7 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
     </TableHeader>
   );
 
-  const renderTableBody = (rows) => (
+  const renderTableBody = (key, rows) => (
     <TableBody>
       {rows.map(row => {
         const rowState = alreadyInRace.has(row.index)
@@ -1315,10 +1415,10 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
               rowState === 'new-runner' && 'bg-sky-500/10 hover:bg-sky-500/15'
             )}
           >
-            {row.getVisibleCells().map(cell => (
+            {row.getVisibleCells().filter(c => isColumnShown(key, c.column.id)).map(cell => (
               <TableCell
                 key={cell.id}
-                className={cn(NUMERIC_COLUMN_IDS.has(cell.column.id) && 'text-right tabular-nums')}
+                className={cn(isNumericColumn(cell.column.id) && 'text-right tabular-nums')}
               >
                 {flexRender(cell.column.columnDef.cell, cell.getContext())}
               </TableCell>
@@ -1343,8 +1443,8 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
       <div className="overflow-hidden rounded-xl border border-border">
         <div className="max-h-[32rem] overflow-y-auto">
           <Table>
-            {tableHead}
-            {renderTableBody(rows)}
+            {renderTableHead(key)}
+            {renderTableBody(key, rows)}
           </Table>
         </div>
       </div>
@@ -1374,6 +1474,21 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
       return;
     }
 
+    for (const [key, { columns: splitColumns, error }] of splitGroups) {
+      if (error) {
+        alert(`${key ? `${key}: ` : ''}${error}`);
+        return;
+      }
+      const invalid = data.filter(row => groupKeyOf(row) === key &&
+        splitColumns.some(c => c.include && isInvalidSplitTime(row.splits?.[c.label])));
+      if (invalid.length > 0) {
+        alert(
+          `${invalid.length} row(s) have a split that isn't a valid time (highlighted in amber), starting with ${invalid[0].name}. Please correct or clear them before continuing.`
+        );
+        return;
+      }
+    }
+
     if (alreadyInRace.size > 0) {
       setConfirmAlreadyInRaceOpen(true);
       return;
@@ -1388,7 +1503,18 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
     const reviewedData = data.map((row, i) =>
       row.isCourseRecord && !recordEligible.has(i) ? { ...row, isCourseRecord: false } : row
     );
-    onNext({ reviewedData, groupRaces, primaryGroupKey: primaryKey });
+    onNext({
+      reviewedData,
+      groupRaces,
+      primaryGroupKey: primaryKey,
+      splitSettings,
+      splitColumns: Object.fromEntries(
+        Array.from(splitGroups, ([key, { columns: splitColumns }]) => [
+          key,
+          splitColumns.filter(c => c.include).map(({ label, name, kind }) => ({ label, name: name.trim(), kind })),
+        ])
+      ),
+    });
   };
 
   return (
@@ -1467,6 +1593,12 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
             </Button>
           </div>
         )}
+        {courseSplitsFailed && (
+          <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">
+            Couldn&rsquo;t load this course&rsquo;s existing splits, so the ones in this file can&rsquo;t be
+            matched by name. Check their names before continuing.
+          </p>
+        )}
         {duplicateCheckFailed && (
           <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">
             Couldn&rsquo;t load the race&rsquo;s saved results, so runners already in the race
@@ -1488,6 +1620,7 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
 
       {!showGroups && (
         <>
+          {splitPanel(primaryKey ?? '')}
           <div className="mb-3 flex justify-end">{filterToggle(primaryKey ?? '', rowGroups[0]?.[1] || [])}</div>
           {renderTable(primaryKey ?? '', rowGroups[0]?.[1] || [])}
         </>
@@ -1539,6 +1672,7 @@ export default function DataReviewStep({ wizardData, onNext, onBack, onCancel })
               />
             )}
           </div>
+          {splitPanel(key)}
           {renderTable(key, rows)}
         </div>
       ))}

@@ -25,6 +25,20 @@ public class RaceResultDto
     public string? Notes { get; set; }
     public bool IsNewRecord { get; set; }
     public DateTime CreatedAt { get; set; }
+    /// <summary>
+    /// The runner's split times, in course order; empty if none were recorded. Only filled in by
+    /// <c>GET api/results/race/{raceId}</c>.
+    /// </summary>
+    public List<ResultSplitDto> Splits { get; set; } = new();
+}
+
+public class ResultSplitDto
+{
+    public string Name { get; set; } = string.Empty;
+    public SplitKind Kind { get; set; }
+    /// <summary>The split's position along the course.</summary>
+    public int Order { get; set; }
+    public TimeSpan Time { get; set; }
 }
 
 /// <summary>
@@ -60,4 +74,23 @@ public class UploadBatchDto
     public string? ExtractionError { get; set; }
     /// <summary>When the admin last saved a Data Review draft for this pending batch, if ever.</summary>
     public DateTime? ReviewDraftSavedAt { get; set; }
+    /// <summary>The batch only adds split times to results already in the race.</summary>
+    public bool SplitsOnly { get; set; }
+    /// <summary>How many of this batch's results have at least one split time.</summary>
+    public int ResultsWithSplits { get; set; }
+    /// <summary>Whether splits can be read from the text kept for this file, without the file.</summary>
+    public StoredFileText StoredText { get; set; }
+}
+
+/// <summary>What's kept of an uploaded file's text, least useful first.</summary>
+public enum StoredFileText
+{
+    /// <summary>Uploaded before the text was kept.</summary>
+    None,
+    /// <summary>
+    /// A PDF uploaded before the text kept its column spacing: a blank split can't be seen, so the
+    /// times after it may be read into the wrong column.
+    /// </summary>
+    WithoutColumns,
+    Good
 }

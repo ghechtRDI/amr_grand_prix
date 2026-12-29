@@ -24,6 +24,7 @@ public class OllamaLlmProvider : ILlmProvider
               "name": <string or null>,
               "gender": <"Male" | "Female" | null>,
               "course": <string or null>,
+              "splits": [{ "label": <string>, "kind": <"elapsed" | "segment"> }],
               "rows": [
                 {
                   "place": <integer or null>,
@@ -33,7 +34,8 @@ public class OllamaLlmProvider : ILlmProvider
                   "gender": <"Male" | "Female" | "Nonbinary" | null>,
                   "time_string": <string or null>,
                   "status": <"Finished" | "DNF" | "DNS" | "DQ">,
-                  "notes": <string or null>
+                  "notes": <string or null>,
+                  "splits": [<string or null>, ...]
                 }
               ]
             }
@@ -59,6 +61,26 @@ public class OllamaLlmProvider : ILlmProvider
           fabricated ":00" seconds or shifting digits. Only output three fields (H:MM:SS) when the
           source itself clearly shows three fields. If your reading of a time would imply a finish
           over ~10 hours, re-check the source text for a simpler MM:SS reading before outputting it.
+        - Split times: some files also list times for parts of the course (e.g. "Mid Mt.", "Up",
+          "Top Time", "Down", "Descent Time", "Lap 1"). List those columns once in section.splits,
+          left to right, with the heading as printed (joined if it wraps over several lines, and
+          without "Rank"). kind is "elapsed" when the time counts from the start of the race to
+          that point, or "segment" when it is the duration of one leg only. Check with the
+          arithmetic: with Up 31:31, Down 11:38 and a finish of 43:08, Up is elapsed and Down is a
+          segment. Leave section.splits empty if there are no such columns. The finish time,
+          ranks, places gained or lost, pace, and time behind the leader are not splits.
+        - Each row's splits array has exactly one entry per section.splits column, in that order,
+          copied exactly as printed, with null where the runner has no time. A blank cell leaves no
+          gap in the text, so when a row has fewer times than there are columns, use the arithmetic
+          (and the rank next to each time) to decide which column each time belongs to. DNF rows
+          often have the splits the runner reached: include them. Omit splits from rows if the
+          section has none.
+        - When the same results are printed twice, still output each runner once, but use what either
+          view gives: the exact age if one view has it and the other only an age group, and the split
+          times if only one view has them.
+        - time_string is always the finish time exactly as printed. Never calculate it from the splits,
+          add hours to it, or join it with the place number printed next to it ("1 52:49" is place 1
+          with a finish of "52:49", not "1:52:49").
         - Annotations on times (*, #, CR, WR, etc.) belong in notes, not time_string.
         - If the document contains results from more than one distinct race, course, or event (for
           example, different distances, an adult/open race vs. a kids'/junior race, or named course

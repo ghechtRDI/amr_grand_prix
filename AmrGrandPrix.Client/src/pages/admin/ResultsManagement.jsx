@@ -37,6 +37,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import AddSplitsDialog from '../../components/upload/AddSplitsDialog';
 import { cn, formatDateOnly } from '@/lib/utils';
 
 const CURRENT_YEAR = new Date().getFullYear();
@@ -106,6 +107,7 @@ export default function ResultsManagement() {
   const [recalculating, setRecalculating] = useState(false);
   const [message, setMessage] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [splitsTarget, setSplitsTarget] = useState(null);
   const [recalculateDialogOpen, setRecalculateDialogOpen] = useState(false);
 
   // Finalization status of the selected year's Grand Prix
@@ -232,7 +234,9 @@ export default function ResultsManagement() {
         headers: { Authorization: `Bearer ${tokenService.getAccessToken()}` },
       });
       if (!res.ok) throw new Error(await readError(res));
-      setMessage({ type: 'success', text: `Deleted ${batch.recordsUploaded} results from ${batch.raceName}.` });
+      setMessage({ type: 'success', text: batch.splitsOnly
+          ? `Removed the split-times reading of ${batch.fileName}.`
+          : `Deleted ${batch.recordsUploaded} results from ${batch.raceName}.` });
       await loadBatches();
     } catch (e) {
       setMessage({ type: 'error', text: `Delete failed: ${e.message}` });
@@ -519,8 +523,16 @@ export default function ResultsManagement() {
                       <TableCell className="max-w-[220px] truncate" title={b.fileName}>
                         {b.fileName}
                       </TableCell>
-                      <TableCell>{fileTypeLabel(b.fileType)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{b.recordsUploaded}</TableCell>
+                      <TableCell>
+                        {fileTypeLabel(b.fileType)}
+                        {b.splitsOnly && <Badge variant="outline" className="ml-1.5">Splits</Badge>}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {b.recordsUploaded}
+                        {b.resultsWithSplits > 0 && (
+                          <div className="text-xs text-muted-foreground">{b.resultsWithSplits} with splits</div>
+                        )}
+                      </TableCell>
                       <TableCell className="text-muted-foreground">
                         {new Date(b.uploadedAt).toLocaleString()}
                       </TableCell>
@@ -539,7 +551,21 @@ export default function ResultsManagement() {
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">
                         <div className="flex justify-end gap-1.5">
-                          {statusLabel(b.status) === 'Pending' && (
+                          {statusLabel(b.status) === 'Saved' && !b.splitsOnly && (
+                            <Button size="sm" variant="outline" onClick={() => setSplitsTarget(b)}>
+                              {b.resultsWithSplits > 0 ? 'Redo splits' : 'Add splits'}
+                            </Button>
+                          )}
+                          {b.splitsOnly && ['Pending', 'Extracting'].includes(statusLabel(b.status)) && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => navigate(`/admin/results/add-splits?batch=${b.uploadBatchId}`)}
+                            >
+                              {statusLabel(b.status) === 'Pending' ? 'Review splits' : 'View progress'}
+                            </Button>
+                          )}
+                          {statusLabel(b.status) === 'Pending' && !b.splitsOnly && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -580,7 +606,14 @@ export default function ResultsManagement() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this batch?</AlertDialogTitle>
             <AlertDialogDescription>
+              {deleteTarget?.splitsOnly ? (
+                <>
+                  Remove this reading of split times ({deleteTarget.fileName})? No results are deleted
+                  {statusLabel(deleteTarget.status) === 'Saved' && ', and the split times already added stay'}.
+                </>
+              ) : (<>
               Delete all {deleteTarget?.recordsUploaded} results from &ldquo;{deleteTarget?.raceName}&rdquo; ({deleteTarget?.fileName})? This cannot be undone.
+              </>)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -591,6 +624,8 @@ export default function ResultsManagement() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <AddSplitsDialog batch={splitsTarget} onClose={() => setSplitsTarget(null)} />
 
       <AlertDialog open={recalculateDialogOpen} onOpenChange={setRecalculateDialogOpen}>
         <AlertDialogContent>

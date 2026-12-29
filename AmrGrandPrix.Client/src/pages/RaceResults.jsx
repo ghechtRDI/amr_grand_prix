@@ -144,6 +144,44 @@ function withComputedPlaces(results) {
   }));
 }
 
+const splitKey = (split) => `${split.kind}|${split.name}`;
+const splitTime = (result, key) => result.splits?.find((s) => splitKey(s) === key)?.time ?? null;
+
+// The splits any of the race's results have a time for, in course order (none for most races).
+function splitColumnsOf(results) {
+  const columns = new Map();
+  for (const split of results.flatMap((r) => r.splits ?? [])) {
+    if (!columns.has(splitKey(split))) {
+      columns.set(splitKey(split), { key: splitKey(split), name: split.name, kind: split.kind, order: split.order });
+    }
+  }
+  return [...columns.values()].sort((a, b) => a.order - b.order);
+}
+
+const splitDescription = (split) =>
+  split.kind === 'Segment' ? 'Time for this leg only' : 'Time since the start';
+
+/** Says which splits are single legs, as the rest are running times. */
+function SplitsNote({ columns }) {
+  const legs = columns.filter((c) => c.kind === 'Segment').map((c) => c.name);
+  if (legs.length === 0) return null;
+  const names = new Intl.ListFormat('en').format(legs);
+  return (
+    <p className="mt-2 text-xs text-muted-foreground">
+      {names} {legs.length === 1 ? 'is the time for that leg' : 'are times for those legs'} only.
+      {legs.length < columns.length && ' Other splits are the time since the start.'}
+    </p>
+  );
+}
+
+function SplitCells({ columns, result }) {
+  return columns.map((c) => (
+    <TableCell key={c.key} className="text-right font-mono text-sm tabular-nums text-muted-foreground">
+      {formatTime(splitTime(result, c.key))}
+    </TableCell>
+  ));
+}
+
 function CourseRecordBadge() {
   return (
     <Badge
@@ -228,6 +266,8 @@ export default function RaceResults() {
   }, [fetchData]);
 
   const augmentedResults = useMemo(() => withComputedPlaces(results), [results]);
+
+  const splitColumns = useMemo(() => splitColumnsOf(results), [results]);
 
   const hasNonbinary = useMemo(
     () => augmentedResults.some((r) => toGenderLabel(r.gender) === 'Nonbinary'),
@@ -335,6 +375,9 @@ export default function RaceResults() {
       : <ArrowDown className="ml-1 inline size-3.5" />;
   };
 
+  // sortField is a result field, or a split's key
+  const sortValue = (r) => (splitColumns.some((c) => c.key === sortField) ? splitTime(r, sortField) : r[sortField]);
+
   const filteredResults = augmentedResults
     .filter((r) => {
       if (genderFilter === 'all') return true;
@@ -345,8 +388,8 @@ export default function RaceResults() {
       const bNo = hasNoResult(b);
       if (aNo !== bNo) return aNo ? 1 : -1; // no-result rows always last, regardless of sort direction
 
-      let valA = a[sortField];
-      let valB = b[sortField];
+      let valA = sortValue(a);
+      let valB = sortValue(b);
       // nulls last
       if (valA == null) return 1;
       if (valB == null) return -1;
@@ -502,6 +545,16 @@ export default function RaceResults() {
                       <TableHead className="sticky top-0 z-10 h-9 bg-zinc-900 text-[11px] font-semibold tracking-wider text-zinc-300 uppercase dark:bg-black">
                         Gender
                       </TableHead>
+                      {splitColumns.map((c) => (
+                        <TableHead
+                          key={c.key}
+                          title={splitDescription(c)}
+                          onClick={() => handleSort(c.key)}
+                          className={cn('sticky top-0 z-10 h-9 bg-zinc-900 text-right text-[11px] font-semibold tracking-wider text-zinc-300 uppercase dark:bg-black', sortableHeaderClass)}
+                        >
+                          {c.name}<SortIcon field={c.key} />
+                        </TableHead>
+                      ))}
                       <TableHead
                         onClick={() => handleSort('time')}
                         className={cn('sticky top-0 z-10 h-9 bg-zinc-900 text-right text-[11px] font-semibold tracking-wider text-zinc-300 uppercase dark:bg-black', sortableHeaderClass)}
@@ -569,6 +622,7 @@ export default function RaceResults() {
                                 {GENDER_OPTIONS.map(g => <option key={g} value={g}>{g}</option>)}
                               </select>
                             </TableCell>
+                            <SplitCells columns={splitColumns} result={r} />
                             <TableCell>
                               <Input
                                 type="text"
@@ -616,6 +670,7 @@ export default function RaceResults() {
                           </TableCell>
                           <TableCell className="text-right tabular-nums">{r.age ?? r.ageCategory ?? '—'}</TableCell>
                           <TableCell>{genderLabel(r.gender)}</TableCell>
+                          <SplitCells columns={splitColumns} result={r} />
                           <TableCell className="text-right font-mono text-sm tabular-nums">{formatTime(r.time)}</TableCell>
                           <TableCell><StatusBadge status={status} /></TableCell>
                           {(canEdit || canDelete) && (
@@ -646,6 +701,7 @@ export default function RaceResults() {
                 </Table>
               </div>
             </div>
+            <SplitsNote columns={splitColumns} />
           </TabsContent>
 
           <TabsContent value={AGE_GROUP_TAB}>
@@ -723,6 +779,15 @@ export default function RaceResults() {
                         <TableHead className="sticky top-0 z-10 h-9 bg-zinc-900 text-right text-[11px] font-semibold tracking-wider text-zinc-300 uppercase dark:bg-black">
                           Age
                         </TableHead>
+                        {splitColumns.map((c) => (
+                          <TableHead
+                            key={c.key}
+                            title={splitDescription(c)}
+                            className="sticky top-0 z-10 h-9 bg-zinc-900 text-right text-[11px] font-semibold tracking-wider text-zinc-300 uppercase dark:bg-black"
+                          >
+                            {c.name}
+                          </TableHead>
+                        ))}
                         <TableHead className="sticky top-0 z-10 h-9 bg-zinc-900 text-right text-[11px] font-semibold tracking-wider text-zinc-300 uppercase dark:bg-black">
                           Time
                         </TableHead>
@@ -747,6 +812,7 @@ export default function RaceResults() {
                               <Link to={`/runners/${r.runnerId}`} className="hover:text-primary">{r.runnerName}</Link>
                             </TableCell>
                             <TableCell className="text-right tabular-nums">{r.age ?? '—'}</TableCell>
+                            <SplitCells columns={splitColumns} result={r} />
                             <TableCell className="text-right font-mono text-sm tabular-nums">{formatTime(r.time)}</TableCell>
                             <TableCell><StatusBadge status={status} /></TableCell>
                           </TableRow>
@@ -757,6 +823,7 @@ export default function RaceResults() {
                 </div>
               </div>
             )}
+            {ageGroupResults.length > 0 && <SplitsNote columns={splitColumns} />}
           </TabsContent>
         </Tabs>
 
